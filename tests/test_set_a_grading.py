@@ -51,7 +51,7 @@ def test_grade_question_fails_expected_tools_when_wrong_tool_called(tmp_path):
     script = [
         ModelStep(
             tool_calls=[ToolCall(id="c1", name="get_sensitivity", arguments={
-                "base_medium_params": {}, "parameter": "sigma", "n_x": 32, "dx": 1.0,
+                "medium_params": {}, "parameter": "sigma", "n_x": 32, "dx": 1.0,
                 "target_pattern": "square_wave", "method_id": "MIL", "seed": 0, "n_iters": 5,
             })],
             final_text=None,

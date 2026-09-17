@@ -56,7 +56,7 @@ value has to be recorded somewhere for an answer to legitimately cite it —
 otherwise a genuinely-computed number gets flagged as if it weren't. The
 fix lives in the tools, not the audit: T3, T6, and T7 each resolve
 `MediumParams(**overrides)` and include the full resolved dataclass as
-`resolved_medium_params` (T3: `resolved_base_medium_params`) inside
+`resolved_medium_params` inside
 `ToolResult.value`, so every field that actually drove the computation —
 overridden or defaulted — is in the pool. Set C never special-cases
 defaults; it just has a real record to check against now. Regression

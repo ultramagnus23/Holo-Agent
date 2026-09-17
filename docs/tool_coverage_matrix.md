@@ -111,9 +111,12 @@ fabricated value is caught).
 The tool-layer defaults gap this surfaced (HoloForge's own unlogged
 `MediumParams` defaults weren't provenance-recorded, so an answer naming
 one would false-positive) is now fixed: T3/T6/T7 all include the fully
-resolved `MediumParams` in `ToolResult.value`
-(`resolved_medium_params`/`resolved_base_medium_params`), not just the
-caller's literal overrides. See `docs/set_c_matching_rule.md`.
+resolved `MediumParams` in `ToolResult.value` as `resolved_medium_params`,
+not just the caller's literal overrides. See `docs/set_c_matching_rule.md`.
+(T3/T6 originally took this override argument as `base_medium_params`
+while every other tool used `medium_params` — a real, live-reproduced
+cause of orchestrator tool-call failures, fixed by renaming T3/T6 to
+match the majority convention; see `docs/NEXT_STEPS.md`.)
 
 ## Set A grading — status: implemented and run live (was previously a stubbed `NotImplementedError`)
 

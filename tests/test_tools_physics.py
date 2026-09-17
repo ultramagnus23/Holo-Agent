@@ -69,7 +69,7 @@ def test_t8_in_bounds_and_out_of_bounds():
 def test_t6_sensitivity_returns_finite_difference_not_autograd():
     fn = get_tool("get_sensitivity").fn
     result = fn(
-        base_medium_params={},
+        medium_params={},
         parameter="sigma",
         perturbation_pct=0.1,
         n_iters=25,
@@ -85,7 +85,7 @@ def test_t6_missing_parameter_raises_structured_error():
     fn = get_tool("get_sensitivity").fn
     with pytest.raises(MissingParameterError) as excinfo:
         fn(
-            base_medium_params={},
+            medium_params={},
             parameter="not_a_real_field",
             n_iters=5,
             **_COMMON,
@@ -101,4 +101,4 @@ def test_t3_fit_quality_real_fit():
     assert 0.0 <= result.value["nrmse"]
     assert result.value["quality"] in ("good", "moderate", "poor")
     assert result.units.startswith("nrmse")
-    assert result.value["resolved_base_medium_params"]["D0"] == 0.1
+    assert result.value["resolved_medium_params"]["D0"] == 0.1

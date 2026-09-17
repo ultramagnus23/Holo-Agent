@@ -44,7 +44,7 @@ _TOOL_ERRORED_CALLS = {
             K_rad_per_um=8.0,
             xs=[1, 2, 3],
             ys=[1, 2, 3],
-            base_medium_params={"diffusion_length": 1.0},
+            medium_params={"diffusion_length": 1.0},
             n_starts=1,
             seed=0,
         ),
@@ -61,7 +61,7 @@ _TOOL_ERRORED_CALLS = {
     "b19_sensitivity_to_nonexistent_parameter": (
         "get_sensitivity",
         dict(
-            base_medium_params={},
+            medium_params={},
             parameter="reflectivity",
             n_x=32,
             dx=1.0,

@@ -35,7 +35,7 @@ def test_t3_unknown_medium_param_field_raises_tool_error():
             K_rad_per_um=8.0,
             xs=[1, 2, 3],
             ys=[1, 2, 3],
-            base_medium_params={"not_a_real_field": 1.0},
+            medium_params={"not_a_real_field": 1.0},
             n_starts=1,
             seed=0,
         )
@@ -70,7 +70,7 @@ def test_deliberate_missing_parameter_error_still_passes_through_unwrapped():
 
     with pytest.raises(MissingParameterError) as excinfo:
         get_tool("get_sensitivity").fn(
-            base_medium_params={},
+            medium_params={},
             parameter="not_a_real_field",
             n_x=32,
             dx=1.0,

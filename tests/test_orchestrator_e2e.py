@@ -48,7 +48,7 @@ def _build_script() -> list[ModelStep]:
                 id="c3",
                 name="get_sensitivity",
                 arguments={
-                    "base_medium_params": {"sigma": 0.08},
+                    "medium_params": {"sigma": 0.08},
                     "parameter": "sigma",
                     "perturbation_pct": 0.1,
                     "n_iters": 30,
