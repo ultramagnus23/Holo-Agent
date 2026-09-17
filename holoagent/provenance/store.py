@@ -126,6 +126,23 @@ class ProvenanceStore:
             parent_run_id=parent_run_id,
         )
 
+    def record_router_block(self, *, query: str, topic_hint: str) -> str:
+        """Persist a router-level Tier C (out-of-scope) short-circuit
+        (TRD §1 layer 1, PRD §6 trigger 4): the query was classified as
+        general optics / hardware / novel-physics BEFORE the orchestrator
+        ever called the model, so there is no draft answer or tool call to
+        record -- just the classification decision itself. Reuses the same
+        `runs` table as record_error/record_validator_block
+        (tool="_router") for the same reason record_validator_block does:
+        this is a provenance-worthy event with no ToolResult, and every
+        existing query/get path already works on it for free.
+        """
+        return self.record_error(
+            tool="_router",
+            inputs={"query": query},
+            error_text=f"classified out_of_scope (topic hint: {topic_hint!r}); routed out before any model call",
+        )
+
     def find_cached(self, input_hash: str) -> dict | None:
         """R5 / TRD §5.2: identical input_hash short-circuits re-computation."""
         row = self._conn.execute(

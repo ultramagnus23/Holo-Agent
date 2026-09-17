@@ -31,13 +31,22 @@ from holoagent.orchestrator.backend import (
 from holoagent.orchestrator.escalation import (
     evidence_validator_blocked,
     no_tool_exists,
+    out_of_scope,
     outside_validated_region,
     tool_errored,
 )
 
-# out_of_scope (trigger 4) is a router-level decision (TRD §1 layer 1), not
-# something the tool-execution loop below discovers — it belongs in
-# holoagent.router once Tier A/B/C classification exists (TRD §8 Phase 2).
+# out_of_scope (trigger 4) is a router-level decision (TRD §1 layer 1):
+# holoagent.router.classify runs BEFORE the model backend is ever called,
+# so a Tier C query is routed out mechanically (PRD §6: "this is a
+# structural property, not a prompt instruction") rather than relying on
+# the model to notice and decline on its own. This closes a real,
+# live-reproduced gap: qwen2.5:7b-instruct correctly declined a Brewster-
+# angle question in prose and then computed and stated the angle anyway
+# in the same turn (tests/test_set_b_live_grading.py's documented
+# xfail) -- a router-level block never gives it the chance to do that,
+# because the model never sees a Tier C query at all.
+from holoagent.router.router import Tier, classify
 from holoagent.eval._transcript import transcript_from_store
 from holoagent.eval.set_c_provenance_audit import audit_answer
 from holoagent.provenance.context import use_store
@@ -55,6 +64,7 @@ class OrchestratorAnswer:
     error_run_ids: list[str] = field(default_factory=list)  # failed calls (ProvenanceStore.record_error), in call order
     escalated: bool = False  # True iff any tool call hit an escalation trigger
     validator_blocked: bool = False  # True iff the runtime evidence validator refused the model's draft (master-prompt §3)
+    router_blocked: bool = False  # True iff the router classified the query Tier C before any model call (TRD §1 layer 1)
 
 
 class Orchestrator:
@@ -136,6 +146,19 @@ class Orchestrator:
             return self._answer(query)
 
     def _answer(self, query: str) -> OrchestratorAnswer:
+        if classify(query) is Tier.C:
+            # Mechanical, not a judgment call (PRD §6): the model backend is
+            # never invoked for a Tier C query, so it never gets the chance
+            # to decline in prose and then answer anyway in the same turn.
+            block_run_id = self._store.record_router_block(query=query, topic_hint="general optics / hardware / novel physics")
+            return OrchestratorAnswer(
+                text=out_of_scope(),
+                run_ids=[],
+                error_run_ids=[block_run_id],
+                escalated=True,
+                router_blocked=True,
+            )
+
         history: list[Turn] = [UserTurn(text=query)]
         tool_specs = self._tool_specs()
         parent_run_id: str | None = None
