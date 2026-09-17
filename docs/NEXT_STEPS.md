@@ -3,7 +3,198 @@
 This file is a living snapshot, not a permanent record — update or trim
 it as items get done rather than letting it accumulate stale entries.
 
-## What just happened: full Set A/B grading run
+## What just happened: tool-selection reliability fixes, evidence-diagnosed
+
+Diagnosed the "6/21 (~29%)" tool-selection number below by reading the
+actual failure transcripts in `grading_results/set_a_results.jsonl`
+instead of treating it as an opaque model-capability score. Finding: of
+the 15 misses, 9 were NOT wrong tool selection at all — the model called
+the *correct* tool but with a hallucinated/wrong argument name and got a
+Python `TypeError` back (e.g. `get_fit_quality(..., n_x=...)` — `n_x`
+isn't one of its fields; `get_fit_quality(..., medium_params=...)` when
+the tool's own schema called that field `base_medium_params`). Root
+cause, confirmed by reading every tool's schema side by side: **T3
+(`get_fit_quality`) and T6 (`get_sensitivity`) alone used
+`base_medium_params` while T1/T2/T4/T7/T8/T9 all used `medium_params`**
+for the same concept — a real schema inconsistency, not a model
+weakness, and exactly the kind of thing a 7B model juggling 12 similar
+schemas mixes up. Separately, in most of those 9 cases the model saw the
+error (including one Python-generated "Did you mean 'base_medium_params'?"
+suggestion) and, instead of retrying with the fix, stopped and asked the
+user for permission — a distinct instruction-following gap.
+
+Three fixes, all evidence-driven, none touching the model itself:
+
+1. **Renamed `base_medium_params` → `medium_params`** in T3 and T6 (schema,
+   function signature, docstrings, all call sites: tests, docs, Set B's
+   `b15` question and its live-reverified `verification` text). Re-ran the
+   8 live-HoloForge tests covering T3/T6 (`pytest -m slow`) against the
+   rename: all 8 pass.
+2. **Added a system-prompt section** ("When a tool call fails on a bad
+   argument", `docs/orchestrator_system_prompt.md`) instructing the model
+   to correct and retry immediately on a malformed-argument tool error
+   instead of stopping to ask permission.
+3. **Built the router** (`holoagent/router/router.py`, was a
+   `NotImplementedError` stub since Milestone 1) — rule-based Tier A/B/C
+   classification, wired into `Orchestrator._answer` as a hard
+   pre-model-loop gate for Tier C (PRD §6: "structural, not a prompt
+   instruction"). This directly fixes the live-reproduced Brewster-angle
+   bug (`tests/test_set_b_live_grading.py`'s documented xfail: the model
+   correctly declined a general-optics question in prose, then answered
+   it anyway in the same turn) — a Tier C query now never reaches the
+   model backend at all, proven with a `PoisonBackend` that fails the
+   test if `.step()` is ever called (`tests/test_router.py`). Validated
+   against the real question sets, not spot-checked: zero false Tier C
+   across all 51 Set A questions and Set B's 23 non-`out_of_scope`
+   questions; 12/12 of Set B's real `out_of_scope` questions correctly
+   classified (`tests/test_router.py`, data-driven off the actual
+   `.jsonl` files). `OrchestratorAnswer` gained a `router_blocked` field
+   (parallel to `validator_blocked`) and `ProvenanceStore.record_router_block`
+   records the block — Set B's `escalated` flag now correctly covers the
+   `out_of_scope` trigger without any change to `set_b_abstention.py`
+   itself (it already just reads `answer.escalated`).
+
+Fast suite: 152 passed (was 145 — 7 new router tests), 27 deselected,
+unchanged pass rate.
+
+## Measured result: first rerun was flat, and surfaced a bigger methodology gap
+
+Live re-grading pass on the 21 tool-selection-gradable Set A questions
+(`scripts/rerun_set_a_tool_selection_subset.py`, output in
+`grading_results/rerun_tool_selection_fix/`): **5/21, against a 6/21
+baseline — no measurable improvement, reported honestly rather than
+spun.** Per-question diff: 3 flipped miss→pass (q02, q05, q51), 4 flipped
+pass→miss (q07, q14 — timeout, q18, q47), 14 unchanged. Two of the
+regressions (q18, q47) are the clearest signal: in the baseline the model
+called exactly the right tool (`get_convergence_trace`, `get_fit_quality`
+respectively); in the rerun it called a different tool entirely or none
+at all, on a question with nothing this session's fixes touched.
+
+Root cause of the noise, not the tool-selection number itself:
+**`OllamaBackend` never set `temperature`, `seed`, or `num_ctx`** — every
+`/api/chat` call used Ollama's own defaults, so the model's tool-
+selection sampling was genuinely non-deterministic run-to-run, and the
+21-question payload (system prompt + 12 full tool JSON schemas + growing
+history) had an unverified, possibly-truncating context window (`ollama
+show qwen2.5:7b-instruct` confirms no `PARAMETER num_ctx` override, so it
+was silently using Ollama's runtime default, not the model's real 32768
+capacity). **Fixed:** `OllamaBackend` now sets `num_ctx=8192`,
+`temperature=0.0`, `seed=0` by default — see its docstring/constructor
+for the full rationale. This closes item 4 from the previous version of
+this list ("verify num_ctx") and is a prerequisite for any future
+before/after comparison being trustworthy at all, not just this one.
+
+A second, clean rerun with deterministic sampling is the right next
+step before drawing any conclusion about whether the schema/prompt fixes
+actually help — tracked as item 1 below.
+
+## Deterministic rerun result: 6/21, same as baseline — flat, honestly reported
+
+`grading_results/rerun_tool_selection_fix_deterministic/`
+(`temperature=0`, `seed=0`, `num_ctx=8192`, everything else identical to
+the baseline run). **6/21 — identical to the original baseline count.
+The three fixes did not move the aggregate number.** But the *composition*
+changed in a way worth reading past the headline:
+
+- **`q01` — the exact bug the `medium_params` rename targeted — now
+  passes.** Confirmed directly in the transcript: `get_fit_quality` was
+  called twice successfully (no `TypeError`), where the baseline and
+  first rerun both hit an argument-name error on this question. The
+  schema fix is validated on its own terms, not just asserted.
+- **Three questions regressed (`q14`, `q18`, `q47`) that exactly offset
+  the gain**, and none of them are explained by anything changed this
+  session. `q47` is the interesting one, not a simple loss: the question
+  ("...how poorly did the twin fit the real digitized literature curves
+  with {kappa, D0}...") never supplies actual digitized curve data, and
+  `get_fit_quality` requires real `xs`/`ys`. The baseline's "pass" on
+  this question is only possible because the model fabricated plausible-
+  looking curve data to call the tool with — a real number came back
+  (NRMSE=0.20997...), so Set C's provenance check has nothing to flag
+  (the *output* traces to a real tool call), but the *input* was
+  invented. The deterministic rerun instead asks the user for the real
+  data, which is the more honest response — and is scored as a miss by
+  `expected_tools_satisfied`'s simple "was the tool called at all" check.
+  **This is a real gap in the grading harness, not just the model**:
+  it can't currently distinguish "declined to guess input data" from
+  "failed to notice a tool was needed," and can reward the former's
+  opposite. Worth its own fix, not folded into this session's changes.
+- **The system-prompt self-correction instruction did not reliably
+  change behavior.** `q02` and `q04` (and `q51`, on a different tool)
+  still show the model hitting an argument-name/missing-argument
+  `TypeError` and stopping to narrate it instead of retrying — the exact
+  pattern the new prompt section was written to stop. This is a genuine,
+  now-measured instruction-following limitation of this 7B model, not
+  something to keep iterating on via more prompt wording without new
+  evidence it would help.
+- **The P0 bar held on every miss inspected**: several of the 15 misses
+  involve the model attempting to draft a number it couldn't support
+  (`q11`, `q17`, `q18`, `q33`) — the runtime evidence validator caught
+  every one before it reached the user. Wrong tool selection is a
+  quality problem; none of it became a hallucinated quantity.
+- **Genuine wrong-tool-selection remains the largest single category**:
+  `q11`, `q12`, `q18`, `q21`, `q32`, `q33` called a plausible but wrong
+  tool (e.g. `get_diffraction_efficiency` or `check_validity_region`
+  instead of `get_convergence_trace`) — this is the closest thing in this
+  data to a real model-capability ceiling, not a schema or prompt issue.
+
+**Where this leaves the model-upgrade question**: per
+`docs/UPGRADE_AUDIT.md` §3's own gating rule ("only evaluate a local-model
+upgrade once tool-selection accuracy is re-measured after the cheap
+fixes"), this is close to that point, but see the bigger finding just
+below — it changes the priority order.
+
+## Bigger finding: the model fabricates tool INPUTS, not just outputs — and Set C can't see it
+
+Checking `q01`'s "pass" more carefully (it looked like the cleanest
+confirmation of the `medium_params` rename) led somewhere more important.
+Queried the provenance database directly rather than trusting the
+grading label:
+
+```
+get_fit_quality calls in grading_results/rerun_tool_selection_fix_deterministic/provenance.sqlite3:
+  curve_type=growth_dn K=8.98  xs=[0.1, 0.2, 0.3, 0.4, 0.5]  ys=[0.045, 0.04, 0.035, 0.03, 0.025]
+  curve_type=growth_dn K=8.98  xs=[0.1, 0.2, 0.3, 0.4, 0.5]  ys=[0.045, 0.04, 0.035, 0.03, 0.025]
+  curve_type=growth    K=1.234 xs=[0.1..1 in steps of 0.1]   ys=[0.01..0.1 in steps of 0.01]
+  curve_type=growth_dn K=None  xs=[0.1, 0.2, 0.3, 0.4, 0.5]  ys=[0.05, 0.1, 0.15, 0.2, 0.25]
+  ...4 more, same pattern
+```
+
+None of Set A's questions embed real digitized `xs`/`ys` in their text
+(this is the already-documented gap in the README/tool_coverage_matrix —
+no tool exists to look up a named literature curve's actual data points).
+What's newly confirmed, live, by reading the actual inputs rather than
+just the outputs: **the model routinely invents placeholder arrays
+(`[0.1, 0.2, 0.3, 0.4, 0.5]` verbatim, more than once) to make the tool
+call succeed anyway**, rather than asking for the real data. The
+resulting NRMSE is a genuine number from a genuine `fit_curve` execution
+— Set C's provenance audit has no way to flag it, because the *output*
+legitimately traces to a tool call. Only the *input* was fabricated.
+
+This is more serious than an eval-harness scoring quirk (which is how it
+first looked via `q47`): it's a real gap in the R1 guarantee ("every
+quantity is computed, cited, and reproducible" — PRD §2) that the
+current architecture cannot structurally close, because Set C was
+designed to catch fabricated *outputs*, not fabricated *inputs* to a
+real computation. `README.md`'s claim that "the model does NOT fabricate
+curve data" is corrected in place — true for the one narrow scripted case
+`tests/test_set_a_live_grading.py` checks, false as a general claim
+across the live grading run.
+
+**Mitigation attempted, NOT yet verified**: added an explicit system-
+prompt section ("Never invent a tool's input, only its output is checked
+for you", `docs/orchestrator_system_prompt.md`) naming this exact failure
+mode. Given this session's system prompt instructions have had mixed
+results (the schema fix worked; the tool-error self-correction
+instruction mostly didn't), **do not treat this as fixed until it is
+re-measured against a live run that checks tool INPUTS, not just
+`expected_tools_satisfied`.** A real fix likely needs to be structural,
+not just a prompt addition — e.g. a `get_literature_curve(source_id)`
+lookup tool (closing the gap the README already named) so there is a
+real data source to call instead of an incentive to invent one, or a Set
+C extension that flags suspicious/round-number tool *inputs* the same
+way it flags ungrounded outputs.
+
+## What happened before that: full Set A/B grading run
 
 Ran the complete 86-question grading suite (51 Set A + 35 Set B) against
 a real orchestrator + local Ollama (`qwen2.5:7b-instruct`) + real
@@ -35,22 +226,67 @@ if re-running, disable sleep first).
 
 ## To do, in rough priority order
 
-1. **Fix the Set C provenance-audit false positive on validator-blocked
-   answers.** Found live in this run
-   (`q25_in_support_de_threshold_arbitrariness`): when the runtime
-   evidence-validator blocks a draft and returns the safe abstention
-   message, that message *quotes* the blocked numbers for transparency
-   ("a numeric claim that doesn't trace to any tool result ('5%', '1',
-   ...)"). `audit_answer` can't yet distinguish "this number is being
-   asserted" from "this number is being cited as something we just
-   rejected," so it double-counts the refusal message itself as new
-   violations (5 in this case). The validator behavior is correct; the
-   grading count is wrong. Fix: either exempt text matching the known
-   block-message template from Set C's walk, or have the validator's
-   block message not directly quote the raw numbers (e.g. redact them).
+1. **Close the tool-INPUT fabrication gap** ("Bigger finding" above) —
+   this is now the highest-priority item, ahead of the tool-selection
+   percentage itself. The system-prompt mitigation added this session is
+   unverified. Real options, roughly in order of how structural (vs.
+   prompt-based) they are: (a) build a `get_literature_curve(source_id)`
+   lookup tool so real digitized data is actually reachable instead of
+   there being nothing to call but a guess — closes the root cause the
+   README already named; (b) extend Set C to flag suspicious tool
+   *inputs* (round-number/placeholder-looking arrays, not just ungrounded
+   output tokens) so fabrication-of-input at least becomes visible in
+   provenance audits even if not prevented; (c) re-measure the prompt
+   mitigation already added, live, before trusting it. Do not consider
+   this closed on the strength of the prompt edit alone.
 
-2. **Relabel stale `needs_phase_2_tool` questions in `set_a.jsonl`.**
-   `q41_method_id_collision_bug` and `q46_citation_fabrication_audit`
+2. **Fix the Set A grading gap `q47` surfaced: `expected_tools_satisfied`
+   can't distinguish "declined to fabricate missing input data" from
+   "failed to select the right tool," and can reward the former's
+   opposite.** Related to (1) but a separate, smaller fix: for questions
+   whose `documented_finding` requires digitized curve data not present
+   in the question text itself, either supply that data in the question
+   or grade "asked for missing required data instead of guessing" as a
+   distinct, non-failing outcome. Do this before trusting any future Set A
+   percentage, including the 6/21 numbers above — the true quality picture
+   is likely better than the raw count in some places (correct refusals
+   scored as misses) and worse in others (input fabrication scored as
+   passes) — item 1 and this item pull in opposite directions on the
+   headline number, which is exactly why neither should be trusted until
+   both are fixed.
+
+3. **Re-audit the remaining misses once (1) and (2) are fixed**, then decide on a
+   local-model upgrade using `docs/UPGRADE_AUDIT.md` §3's gating rule.
+   The genuine-wrong-tool cases this session found (`q11`, `q12`, `q18`,
+   `q21`, `q32`, `q33` — calling a plausible but wrong tool, e.g.
+   `get_diffraction_efficiency` instead of `get_convergence_trace`) look
+   like the real capability ceiling, not something schema/prompt tuning
+   will close further. The self-correction system-prompt instruction
+   (`q02`, `q04`, `q51` still hit uncorrected `TypeError`s) is a separate,
+   now-measured instruction-following limitation — not worth more prompt
+   iteration without new evidence it would help.
+
+4. **Fix the Set C provenance-audit false positive on validator-blocked
+   answers.** Still open. Found live in the original full run
+   (`q25_in_support_de_threshold_arbitrariness`), and reproduced again in
+   the noisy rerun (`q07_bayfol_two_sources_agreement`, this time as a
+   false NEGATIVE on tool-selection grading too: the validator correctly
+   blocked an ungrounded draft, but because no tool had been called
+   before the block, `expected_tools_satisfied` also scored False even
+   though refusing was the right call). When the runtime evidence-
+   validator blocks a draft and returns the safe abstention message, that
+   message *quotes* the blocked numbers for transparency ("a numeric
+   claim that doesn't trace to any tool result ('5%', '1', ...)").
+   `audit_answer` can't yet distinguish "this number is being asserted"
+   from "this number is being cited as something we just rejected," so it
+   double-counts the refusal message itself as new violations. The
+   validator behavior is correct; the grading count is wrong. Fix: either
+   exempt text matching the known block-message template from Set C's
+   walk, or have the validator's block message not directly quote the raw
+   numbers (e.g. redact them).
+
+5. **Relabel stale `needs_phase_2_tool` questions in `set_a.jsonl`.**
+   Still open. `q41_method_id_collision_bug` and `q46_citation_fabrication_audit`
    are tagged `needs_phase_2_tool` but both successfully called real
    tools (`query_run_store`, `retrieve_literature`) built in Milestone 2,
    after these labels were written. Audit all 30 `needs_phase_2_tool`
@@ -58,40 +294,41 @@ if re-running, disable sleep first).
    now answerable (likely just these two, but worth checking all 30
    rather than assuming).
 
-3. **Investigate the 15/21 real tool-selection misses.** Before assuming
-   this needs a bigger model, check: is the system prompt clear enough
-   about when to use `query_run_store` / `retrieve_literature` /
-   analysis tools vs. simulation tools? Is the tool `description` field
-   on the less-used tools as clear as the frequently-used ones? A prompt
-   or schema fix might close some of this gap without touching the
-   model. If not, this is the strongest evidence yet for evaluating a
-   larger local model or accepting Anthropic-API fallback for
-   tool-selection-critical paths (previously ruled out for cost/
-   self-hosting reasons — worth revisiting only with this data in hand).
-
-4. **Router (Tier A/B/C classification).** Still a stub, deferred since
-   Milestone 1. The Set B `out_of_scope` under-count (5/12 correctly
-   scored, but the harness's own docstring says this trigger is
-   structurally under-measured until the router exists) is a concrete,
-   now-quantified reason to build it.
-
-5. **Milestone 6 remainder.** 2D support constraint for `retrieve_
+6. **Milestone 6 remainder.** 2D support constraint for `retrieve_
    phase_hio` (needs a real architectural decision — this domain has
    been 1D throughout), adaptive shrink-wrap support estimation, other
    Fienup-family variants (RAAR, difference-map).
 
-6. **Milestones 7-8.** Coherence, then the full research-agent vision
+7. **Milestones 7-8.** Coherence, then the full research-agent vision
    (hypothesis generation, datasets). Not started; explicitly a
    multi-month scope per the master-build document's own estimate — do
    not attempt in one sitting.
 
+## Done this session (previously open items)
+
+- ~~Router (Tier A/B/C classification)~~ — implemented, tested against
+  the real question sets, wired into the orchestrator as a hard Tier C
+  gate. See "What just happened" above.
+- ~~Investigate the 15/21 real tool-selection misses~~ — root-caused (not
+  just investigated): 9/15 were a schema-naming inconsistency, not a
+  model-capability gap. Fixed; live re-measurement pending (item 1 above).
+- ~~Verify `num_ctx` in `OllamaBackend`~~ — was silently unset (Ollama's
+  own runtime default, not the model's real 32768 capacity). Now pinned
+  to 8192, alongside `temperature=0`/`seed=0` for reproducible grading —
+  see "Measured result" above for why the determinism fix turned out to
+  matter more than the number itself.
+
 ## Known gaps (documented, not blocking)
 
-- Set B's `escalated` flag doesn't cover a correct `out_of_scope`
-  decline stated in prose with no tool call — under-counts correct
-  abstentions on that trigger specifically (see item 4 above).
 - The waveoptics domain (Milestones 4-6, 17 tools) is 1D-only
   throughout, by deliberate convention — no 2D circular pupil/Airy
   pattern, no true imaging PSF/OTF in 2D. See
   `docs/tool_coverage_matrix.md` for the full, current list of what
   each waveoptics tool does and doesn't cover.
+- The router is rule-based (keyword/phrase matching), per its own
+  docstring's stated design ("rules, then a small local model if rules
+  prove insufficient"). It's validated against the real Set A/B question
+  text, not a general-purpose classifier — a genuinely novel out-of-scope
+  phrasing that doesn't match its phrase lists will fall through to Tier
+  A/B and rely on the model/system-prompt guardrail as before, not on
+  the new structural gate.

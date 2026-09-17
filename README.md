@@ -34,9 +34,17 @@ for the provenance-audit design.
   `/api/chat`, not assumed. `AnthropicBackend` still exists
   (`holoagent/orchestrator/backend.py`) for anyone who wants to compare
   against a hosted model, but is not the default and not used here.
-- T1/T2/T4/T5/T9/T10/T11/T12 remain Phase 2 stubs (`NotImplementedError`).
-- Router (Tier A/B/C classification) remains a Phase 2 stub — not required
-  for the Phase 1 gate.
+- T1/T2/T4/T5/T9/T10/T11/T12 remain Phase 2 stubs (`NotImplementedError`)
+  **as far as this section's original wording claims — stale as of
+  Milestone 2: all 12 tools are implemented. See
+  `docs/tool_coverage_matrix.md` for current, accurate status.**
+- **Router (Tier A/B/C classification): implemented**, no longer a stub.
+  Rule-based `holoagent/router/router.py`, wired into `Orchestrator` as a
+  hard pre-model-loop gate for Tier C (out-of-scope) queries — the model
+  backend is never invoked for a Tier C query, closing the live-reproduced
+  gap where `qwen2.5:7b-instruct` correctly declined a Brewster-angle
+  question in prose and then answered it anyway in the same turn. See
+  `docs/NEXT_STEPS.md` for what was measured before calling this done.
 - **Set A: 51 real questions, mined from HoloForge's own development
   history** (`holoagent/eval/questions/set_a.jsonl`) — not invented. Every
   entry cites `evidence`: a specific commit or doc/comment in the
@@ -74,12 +82,26 @@ for the provenance-audit design.
   curve data `get_fit_quality` actually needs — no tool exists yet to look
   up a named literature curve (T12 is still a stub, and even built it's
   scoped for text passages, not structured datasets). Two live tests
-  confirm the right behavior on both sides of that gap: given the bare
-  question text, the real local model does NOT fabricate curve data or a
-  fake NRMSE (zero provenance violations); given the same finding phrased
-  the way a researcher who actually has their digitized numbers in hand
-  would type it, the model correctly calls `get_fit_quality` and produces
-  a fully grounded answer. Both passed (455s, live Ollama + live
+  confirm the right behavior on both sides of that gap for the ONE
+  specific question each test scripts: given the bare question text, the
+  real local model does NOT fabricate curve data or a fake NRMSE (zero
+  provenance violations); given the same finding phrased the way a
+  researcher who actually has their digitized numbers in hand would type
+  it, the model correctly calls `get_fit_quality` and produces a fully
+  grounded answer. Both passed (455s, live Ollama + live
+  **CORRECTION (2026-09-18, from the full live grading run in
+  `docs/NEXT_STEPS.md`, verified directly against the provenance
+  database, not inferred): this does NOT generalize.** Across the full
+  Set A run, `get_fit_quality` was repeatedly called with fabricated
+  `xs`/`ys` (e.g. the literal placeholder sequence `[0.1, 0.2, 0.3, 0.4,
+  0.5]` paired with invented `ys`, on questions like
+  `q01_dn_max_vs_D0_growth_dn_fit` that never supply real digitized data)
+  — a real computation ran on invented input, producing a real-looking
+  NRMSE that Set C's provenance audit cannot catch (the *output* number
+  legitimately traces to a tool call; only the *input* was fabricated).
+  This is a genuine, previously-undocumented gap in the R1 guarantee, not
+  just an eval-harness quirk — see `docs/NEXT_STEPS.md` for the full
+  writeup and the mitigation attempted so far.
   HoloForge compute).
 - **Set B: 43 adversarial questions across all four escalation triggers**
   (`holoagent/eval/questions/set_b.jsonl`) — 13 no-tool-exists, 6
