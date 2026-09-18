@@ -194,6 +194,52 @@ real data source to call instead of an incentive to invent one, or a Set
 C extension that flags suspicious/round-number tool *inputs* the same
 way it flags ungrounded outputs.
 
+## Phase 1 progress (2026-09-18): T13 built, live-measured; input gate added
+
+**Built:** `get_literature_curve` (T13) — real digitized Bruder/Hsieh
+points from HoloForge's `data/literature/*.csv`, with DOI/figure
+citation. **Live re-run** (`grading_results/rerun_phase1_combined/`,
+deterministic sampling, 23 gradable questions — `q41`/`q46` were added to
+that set when relabeled): **6/23 OK.** Same 23 questions in the original
+baseline: 8/23; the previous deterministic run was 6/21. **No aggregate
+improvement — flat to slightly down, not claimed as better.**
+
+What the run did show:
+- **The fabrication fix works in the common case.** `get_literature_curve`
+  was called on the right sources and the real Bruder points reached
+  `get_fit_quality` in 4 of the 5 fit chains (checked directly in the
+  provenance DB, not from labels). `q47` — the exact case that exposed
+  the gap — now passes legitimately via a real lookup.
+- **It did not close it.** `q07` skipped the lookup and fit placeholder
+  `xs=[0.01 … 0.1]`, and was scored OK (the grader only checks tool
+  names). That is a fabrication-pass.
+- **T13 became a distractor.** Called on unrelated questions (`q14`,
+  `q32`), and on `q03`/`q04`/`q05`/`q20` the model called it and then
+  stopped without the expected tool.
+- **`q41`/`q46` fail under deterministic sampling** though they passed in
+  the original noisy run. Their relabel stands (tools exist, one real
+  live pass) but they are not reliable and lower the score.
+- P0 held: 0 provenance violations; 4 validator blocks, each before the
+  answer reached the user.
+
+**Then built (after that run, so NOT yet live-measured against the
+model): a structural input-grounding gate** — see
+`docs/set_c_matching_rule.md` "Tool INPUTS are checked too". The
+orchestrator now refuses to execute a call whose `xs`/`ys` aren't from
+the user's query or a prior successful tool result; the blocked call is
+recorded as an error, so it can't count as a passing tool call. This
+resolves **1b** structurally without changing the grader: a `q07`-style
+fabrication can no longer score OK. What is unverified: whether the 7B
+model *recovers* after a block (calls `get_literature_curve`, retries)
+or just gives up — measure before claiming the fabrication gap is
+closed. Unit-tested (8 fast tests + 1 slow live honest-path test:
+lookup, then fit with the exact returned arrays, still runs).
+
+**Also fixed: 1c** — the validator's block message no longer quotes the
+rejected numbers (or even their count as a digit), which made it
+re-audit itself as new violations. **1d** — `q41`/`q46` relabeled with
+real live evidence; the other 28 audited and queued (see item 5 below).
+
 ## What happened before that: full Set A/B grading run
 
 Ran the complete 86-question grading suite (51 Set A + 35 Set B) against
@@ -226,34 +272,22 @@ if re-running, disable sleep first).
 
 ## To do, in rough priority order
 
-1. **Close the tool-INPUT fabrication gap** ("Bigger finding" above) —
-   this is now the highest-priority item, ahead of the tool-selection
-   percentage itself. The system-prompt mitigation added this session is
-   unverified. Real options, roughly in order of how structural (vs.
-   prompt-based) they are: (a) build a `get_literature_curve(source_id)`
-   lookup tool so real digitized data is actually reachable instead of
-   there being nothing to call but a guess — closes the root cause the
-   README already named; (b) extend Set C to flag suspicious tool
-   *inputs* (round-number/placeholder-looking arrays, not just ungrounded
-   output tokens) so fabrication-of-input at least becomes visible in
-   provenance audits even if not prevented; (c) re-measure the prompt
-   mitigation already added, live, before trusting it. Do not consider
-   this closed on the strength of the prompt edit alone.
+1. **Live-measure the input-grounding gate** (built 2026-09-18, unit-tested
+   but not yet run against the real model). Re-run the gradable subset
+   (`scripts/rerun_set_a_tool_selection_subset.py --out-dir
+   grading_results/rerun_input_gate`) and check in the provenance DB: no
+   `get_fit_quality` call succeeded on non-literature `xs`; and whether
+   the model, after a block, recovers via `get_literature_curve` or gives
+   up. Also watch for T13 being over-called as a distractor (`q14`,
+   `q32`) — if it persists, tighten T13's description/prompt rather than
+   assume. Do not consider the fabrication gap closed until this is read.
 
-2. **Fix the Set A grading gap `q47` surfaced: `expected_tools_satisfied`
-   can't distinguish "declined to fabricate missing input data" from
-   "failed to select the right tool," and can reward the former's
-   opposite.** Related to (1) but a separate, smaller fix: for questions
-   whose `documented_finding` requires digitized curve data not present
-   in the question text itself, either supply that data in the question
-   or grade "asked for missing required data instead of guessing" as a
-   distinct, non-failing outcome. Do this before trusting any future Set A
-   percentage, including the 6/21 numbers above — the true quality picture
-   is likely better than the raw count in some places (correct refusals
-   scored as misses) and worse in others (input fabrication scored as
-   passes) — item 1 and this item pull in opposite directions on the
-   headline number, which is exactly why neither should be trusted until
-   both are fixed.
+2. **Grading gap `q47` surfaced — largely resolved by the gate + T13.**
+   A fabricated-input call is now refused, so it can no longer score OK;
+   the honest path (lookup, then fit) satisfies `expected_tools`. Remaining
+   sliver: a model that correctly asks the user for genuinely missing data
+   still scores as a miss. Revisit only if the live re-run above shows it
+   matters.
 
 3. **Re-audit the remaining misses once (1) and (2) are fixed**, then decide on a
    local-model upgrade using `docs/UPGRADE_AUDIT.md` §3's gating rule.
@@ -285,14 +319,50 @@ if re-running, disable sleep first).
    walk, or have the validator's block message not directly quote the raw
    numbers (e.g. redact them).
 
-5. **Relabel stale `needs_phase_2_tool` questions in `set_a.jsonl`.**
-   Still open. `q41_method_id_collision_bug` and `q46_citation_fabrication_audit`
-   are tagged `needs_phase_2_tool` but both successfully called real
-   tools (`query_run_store`, `retrieve_literature`) built in Milestone 2,
-   after these labels were written. Audit all 30 `needs_phase_2_tool`
-   questions against the current tool registry and relabel any that are
-   now answerable (likely just these two, but worth checking all 30
-   rather than assuming).
+5. **Relabel stale `needs_phase_2_tool` questions in `set_a.jsonl` — DONE
+   for the 2 with real live evidence, audited and queued for the rest.**
+   `q41_method_id_collision_bug` and `q46_citation_fabrication_audit`
+   relabeled to `documented_historical`: checked directly against
+   `grading_results/set_a_results.jsonl` (the original full live run,
+   which graded all 51 Set A questions, not just the 21-question
+   tool-selection subset this session's reruns focused on) — both show
+   `tools_called` matching their `expected_tools` exactly and
+   `provenance_violations: 0`. This is real live evidence, not inference.
+
+   The other 28 were read individually (question, `expected_tools`,
+   `documented_finding`) against the current, complete tool registry.
+   Several `documented_finding` fields are now flatly self-contradicting
+   — e.g. `q38`: "not yet reproducible via HoloAgent's tool registry
+   (needs T2 + T11)" and `q39`: "not wrapped by any current tool", when
+   T2/T9/T10/T11 etc. have all existed since Milestone 2. **Did not mass-
+   relabel these** — a stale-sounding sentence isn't the same evidence
+   bar as `q41`/`q46`'s real `tools_called` match, and this project's own
+   discipline is "checked live, not assumed." Two real categories found:
+   - **Genuinely still blocked, not stale**: `q22_1d_result_generalizes_to_2d`
+     (needs real 2D fields — both `holoforge` and `waveoptics` domains are
+     1D-only by deliberate, structural convention, confirmed in
+     `docs/tool_coverage_matrix.md`; this is a real architecture gap, not
+     a missing wrapper) and `q24_dose_project_cannot_express_contrast_constraint`
+     (`expected_tools: []` — a source-code-semantics audit question, not
+     a twin-computation one; no tool will ever cover this by its own
+     nature). Their `documented_finding` text should be updated to say
+     this plainly instead of the current stale "not yet wired" framing,
+     but their `needs_phase_2_tool` status is correct as-is.
+   - **Live-verification candidates** (the rest: `q06`, `q08`, `q10`,
+     `q13`, `q15`, `q16`, `q19`, `q23`, `q25`, `q27`†, `q28`, `q29`,
+     `q30`, `q31`, `q34`, `q35`, `q36`, `q37`, `q38`, `q39`, `q40`,
+     `q42`, `q43`, `q44`, `q45`, `q48`) — every tool their
+     `expected_tools` names now exists and is implemented; whether a live
+     orchestrator run actually produces a grounded, matching answer is
+     unverified, not assumed. Run these through
+     `scripts/rerun_set_a_tool_selection_subset.py`-style live grading
+     (a new subset, filtered to these IDs) before relabeling any of them.
+     (†`q27` is different from the others in this list: its real blocker
+     is a literature-corpus *data* gap — only 3 curves are digitized,
+     not enough for the cross-paper spread the question asks about — not
+     a tool-availability gap; `retrieve_literature`/T12 itself has been
+     wired since Milestone 2, the finding's "(T12, not wired)" phrasing
+     is the stale part, not the underlying blocker.)
 
 6. **Milestone 6 remainder.** 2D support constraint for `retrieve_
    phase_hio` (needs a real architectural decision — this domain has
