@@ -34,6 +34,7 @@ from holoagent.orchestrator.escalation import (
     out_of_scope,
     outside_validated_region,
     tool_errored,
+    ungrounded_tool_input,
 )
 
 # out_of_scope (trigger 4) is a router-level decision (TRD §1 layer 1):
@@ -48,7 +49,7 @@ from holoagent.orchestrator.escalation import (
 # because the model never sees a Tier C query at all.
 from holoagent.router.router import Tier, classify
 from holoagent.eval._transcript import transcript_from_store
-from holoagent.eval.set_c_provenance_audit import audit_answer
+from holoagent.eval.set_c_provenance_audit import DATA_INPUT_KEYS, audit_answer, ungrounded_data_inputs
 from holoagent.provenance.context import use_store
 from holoagent.provenance.store import ProvenanceStore
 from holoagent.tools.contract import ToolError
@@ -193,6 +194,23 @@ class Orchestrator:
                         {"tool_call_id": call.id, "text": no_tool_exists(call.name, closest_tool=None)}
                     )
                     continue
+
+                if any(k in call.arguments for k in DATA_INPUT_KEYS):
+                    # Structural input-grounding gate (docs/NEXT_STEPS.md, "Bigger
+                    # finding"): Set C only checks OUTPUT numbers, so a tool run on
+                    # invented xs/ys used to pass every check. Refuse to execute it.
+                    live_transcript = transcript_from_store(self._store, query, run_ids, [])
+                    bad_keys = ungrounded_data_inputs(call.arguments, live_transcript)
+                    if bad_keys:
+                        escalated = True
+                        error_text = ungrounded_tool_input(call.name, bad_keys)
+                        error_run_id = self._store.record_error(
+                            tool=call.name, inputs=call.arguments, error_text=error_text, parent_run_id=parent_run_id
+                        )
+                        parent_run_id = error_run_id
+                        error_run_ids.append(error_run_id)
+                        tool_results.append({"tool_call_id": call.id, "text": f"run_id={error_run_id} " + error_text})
+                        continue
 
                 try:
                     result = spec.fn(**call.arguments)

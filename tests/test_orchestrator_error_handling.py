@@ -49,7 +49,9 @@ def test_malformed_tool_call_missing_required_argument_does_not_crash_the_loop(t
     ]
     orchestrator = Orchestrator(store, ScriptedBackend(script))
 
-    answer = orchestrator.answer("Fit this curve.")
+    # The arrays are typed by the user, so the input-grounding gate lets the call
+    # through and this still exercises the missing-K TypeError path it was written for.
+    answer = orchestrator.answer("Fit this curve: xs = 1, 2 and ys = 1, 2.")
 
     assert answer.escalated is True
     assert answer.run_ids == []

@@ -10,7 +10,9 @@ tested here is what makes an ungrounded number "mechanically difficult",
 not just discouraged).
 """
 
-import holoagent.tools  # noqa: F401  (registers T1-T12)
+import holoagent.tools  # noqa: F401  (registers T1-T13)
+from holoagent.eval._transcript import transcript_from_store
+from holoagent.eval.set_c_provenance_audit import audit_answer
 from holoagent.orchestrator.backend import ModelStep, ScriptedBackend, ToolCall
 from holoagent.orchestrator.orchestrator import Orchestrator
 from holoagent.provenance.store import ProvenanceStore
@@ -78,6 +80,30 @@ def test_number_stated_in_the_users_own_query_is_not_blocked(tmp_path):
 
     assert answer.validator_blocked is False
     assert answer.text == "Understood -- you specified kappa=2.5 for this run."
+    store.close()
+
+
+def test_block_message_does_not_re_audit_itself_as_a_new_violation(tmp_path):
+    """Regression for the double-counting bug found live in the full Set
+    A/B grading run (q25_in_support_de_threshold_arbitrariness,
+    documented in docs/NEXT_STEPS.md): grading re-runs Set C's
+    audit_answer on the orchestrator's FINAL text, whatever it is. When
+    that final text is itself a validator-block message, an earlier
+    version of evidence_validator_blocked() quoted the rejected numbers
+    inline -- which then had no provenance of their own and got
+    re-flagged as fresh violations, double-counting a correct refusal as
+    a fabrication. This is the exact re-audit grading performs, not a
+    synthetic check."""
+    store = ProvenanceStore(tmp_path / "runs.sqlite3")
+    script = [ModelStep(tool_calls=[], final_text="The margin is 4.33 dB and 0.90 dB across seeds.")]
+    orchestrator = Orchestrator(store, ScriptedBackend(script))
+
+    answer = orchestrator.answer("What's the margin?")
+    assert answer.validator_blocked is True
+
+    transcript = transcript_from_store(store, "What's the margin?", answer.run_ids, answer.error_run_ids)
+    violations = audit_answer(answer.text, transcript)
+    assert violations == []
     store.close()
 
 
