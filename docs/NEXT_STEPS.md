@@ -283,9 +283,15 @@ Done and tested: `ProvenanceStore` now has a Postgres backend and a
 over real HTTP with real Ollama + HoloForge (a real `check_validity_region`
 question in 52s, fetched back via `/runs/{id}`).
 
-**Not verified:** any Docker build/run, the Postgres contract test, the
-fast suite inside the image. Docker Desktop won't start on this machine —
-see `docs/DEPLOYMENT.md`. Two things surfaced that belong to the auth phase:
+**Now verified without Docker:** the Postgres backend (7/7 contract tests on a
+throwaway native PostgreSQL 18.3), the API on Postgres under concurrent
+requests plus a real model question, and HoloForge trimmed to the 1.1 MB the
+image copies (fast suite + 7 slow physics tests pass).
+
+**Still not verified:** any Docker build/run, the Ollama container, the fast
+suite inside the image. Docker Desktop won't start on this machine (a stale
+socket file that four deletion methods could not remove) — see
+`docs/DEPLOYMENT.md`. Two things surfaced that belong to the auth phase:
 `query_run_store` (T10) returns every row in the store it's given, so with a
 shared store it stops meaning "this session's runs"; and nothing bounds
 compute-scaling arguments, so one request can hold the machine for a long
