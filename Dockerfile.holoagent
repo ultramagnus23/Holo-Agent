@@ -1,0 +1,46 @@
+# HoloAgent API + HoloForge physics, CPU only.
+#
+# CPU-only is deliberate: every tool HoloAgent calls runs HoloForge at CPU-friendly
+# grid sizes (n_x 32-128); only HoloForge's separate paper-scale experiment scripts
+# need a GPU, and HoloAgent never calls those.
+#
+# HoloForge is a SEPARATE repo, so it comes in as a named build context (see
+# docker-compose.yml `additional_contexts`, or `docker build --build-context
+# holoforge=<path to HoloForge part2/code> ...`). Only what HoloAgent reads is copied.
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# CPU wheel first: the unpinned `torch` dependency in pyproject.toml would otherwise
+# resolve to the multi-GB CUDA build on Linux.
+RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+WORKDIR /app
+COPY pyproject.toml ./
+COPY holoagent ./holoagent
+COPY docs ./docs
+COPY tests ./tests
+# Editable on purpose: the package reads schema.sql and docs/orchestrator_system_prompt.md
+# relative to its own source files.
+RUN pip install -e ".[api,postgres,dev]"
+
+COPY --from=holoforge holomedia /opt/holoforge/holomedia
+COPY --from=holoforge experiments /opt/holoforge/experiments
+COPY --from=holoforge configs /opt/holoforge/configs
+COPY --from=holoforge data/literature /opt/holoforge/data/literature
+COPY --from=holoforge docs /opt/holoforge/docs
+COPY --from=holoforge README.md CHANGELOG.md /opt/holoforge/
+
+RUN useradd --create-home --uid 10001 holoagent \
+ && mkdir /data \
+ && chown -R holoagent:holoagent /app /data
+USER holoagent
+
+ENV HOLOFORGE_CODE_PATH=/opt/holoforge \
+    HOLOAGENT_DB=/data/holoagent_runs.sqlite3
+
+EXPOSE 8000
+HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"
+
+CMD ["uvicorn", "holoagent.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,0 +1,8 @@
+.git
+.qodo
+.pytest_cache
+**/__pycache__
+*.pyc
+*.sqlite3
+grading_results
+holoagent.egg-info
