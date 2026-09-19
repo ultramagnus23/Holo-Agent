@@ -60,6 +60,24 @@ from holoagent.tools.registry import ToolSpec, get_tool, list_tools
 _SYSTEM_PROMPT_PATH = Path(__file__).parent.parent.parent / "docs" / "orchestrator_system_prompt.md"
 
 
+def format_tool_result(run_id: str, result) -> str:
+    """The exact text the model sees for a successful tool call. One function so the
+    training-data generator (training/) renders results byte-for-byte the way the
+    orchestrator does, instead of a copy that could drift."""
+    text = (
+        f"run_id={run_id} value={result.value!r} units={result.units!r} "
+        f"in_validated_region={result.in_validated_region}"
+    )
+    if result.diagnostic:
+        text += f" diagnostic={result.diagnostic!r}"
+    if not result.in_validated_region:
+        violation_detail = (
+            result.value.get("violations", result.value) if isinstance(result.value, dict) else result.value
+        )
+        text += "\n" + outside_validated_region(result.distance_from_bounds, violation_detail)
+    return text
+
+
 @dataclass(frozen=True)
 class OrchestratorAnswer:
     text: str
@@ -272,21 +290,9 @@ class Orchestrator:
                 parent_run_id = run_id
                 run_ids.append(run_id)
 
-                text = (
-                    f"run_id={run_id} value={result.value!r} units={result.units!r} "
-                    f"in_validated_region={result.in_validated_region}"
-                )
-                if result.diagnostic:
-                    text += f" diagnostic={result.diagnostic!r}"
                 if not result.in_validated_region:
                     escalated = True
-                    violation_detail = (
-                        result.value.get("violations", result.value)
-                        if isinstance(result.value, dict)
-                        else result.value
-                    )
-                    text += "\n" + outside_validated_region(result.distance_from_bounds, violation_detail)
-                tool_results.append({"tool_call_id": call.id, "text": text})
+                tool_results.append({"tool_call_id": call.id, "text": format_tool_result(run_id, result)})
 
             history.append(ToolResultTurn(results=tool_results))
 
