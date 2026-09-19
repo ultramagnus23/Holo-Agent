@@ -240,6 +240,40 @@ rejected numbers (or even their count as a digit), which made it
 re-audit itself as new violations. **1d** — `q41`/`q46` relabeled with
 real live evidence; the other 28 audited and queued (see item 5 below).
 
+## Input-gate live measurement (2026-09-19): safe, but the model does not recover
+
+`grading_results/rerun_input_gate/` — same 23 questions, deterministic
+sampling, gate active. **5/23 OK** (previous run 6/23; original baseline
+8/23 on the same questions). All 5 passes (q01, q02, q18, q47, q50) are
+legitimate; the previous run's 6 included `q07`, a fabrication-pass that
+the gate now removes. Provenance violations 0; validator blocks 5.
+
+- **The gate held.** Checked in the provenance DB: 0 successful
+  `get_fit_quality` calls on non-literature `xs`. `q07` tried to fit
+  placeholder `xs=[0.01 … 0.1]` twice; both calls were refused before
+  running.
+- **The model does not recover.** After the block it retried the same
+  fabricated array once, then gave up without ever calling
+  `get_literature_curve`, even though the block message names it. Its
+  final draft claimed the fit "needs a computation the twin doesn't
+  implement", which is false; it was only caught because that draft also
+  contained an ungrounded number. So the gap is closed for *safety*
+  (nothing invented runs) but not for *usefulness* (`q07` is unanswered).
+  Same instruction-following ceiling as the earlier self-correction
+  finding; this is evidence for the local-model decision (item 3).
+- **New recurring trap in T3.** 2 of 4 `get_fit_quality` errors with real
+  `xs` were the model nesting `thickness_um` inside `medium_params`
+  (`MediumParams` calls that field `thickness`; T3 takes `thickness_um` as
+  a separate top-level argument). Second time seen. Fix candidate: say so
+  in T3's `medium_params` schema description. Not done.
+- **T13 is still a distractor** (called on `q14`, unrelated).
+- **Why runs take hours — now diagnosed, not the LLM.** 3 questions
+  consumed ~72% of the ~3h15m wall clock: `q01` 4320s (4 fits), `q02`
+  1055s (1 fit), `q47` 3087s (2 fits) — roughly 1,000–1,500s per
+  `get_fit_quality` call at the default `n_starts=10` on real data. Every
+  other question takes 20–160s. Fit cost, not model latency, sets the
+  runtime; matters for Phase 4 sizing and per-user rate limits.
+
 ## What happened before that: full Set A/B grading run
 
 Ran the complete 86-question grading suite (51 Set A + 35 Set B) against
@@ -272,15 +306,11 @@ if re-running, disable sleep first).
 
 ## To do, in rough priority order
 
-1. **Live-measure the input-grounding gate** (built 2026-09-18, unit-tested
-   but not yet run against the real model). Re-run the gradable subset
-   (`scripts/rerun_set_a_tool_selection_subset.py --out-dir
-   grading_results/rerun_input_gate`) and check in the provenance DB: no
-   `get_fit_quality` call succeeded on non-literature `xs`; and whether
-   the model, after a block, recovers via `get_literature_curve` or gives
-   up. Also watch for T13 being over-called as a distractor (`q14`,
-   `q32`) — if it persists, tighten T13's description/prompt rather than
-   assume. Do not consider the fabrication gap closed until this is read.
+1. **Input-gate follow-ups** (gate measured 2026-09-19, see above): add the
+   `thickness_um`-is-top-level note to T3's `medium_params` description
+   (recurring trap); decide whether T13 needs tightening (still called on
+   `q14`); consider what to do about `get_fit_quality`'s ~1,000s+ default
+   cost (`n_starts=10`) before it sits behind a shared multi-user service.
 
 2. **Grading gap `q47` surfaced — largely resolved by the gate + T13.**
    A fabricated-input call is now refused, so it can no longer score OK;
