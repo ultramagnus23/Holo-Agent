@@ -297,6 +297,24 @@ shared store it stops meaning "this session's runs"; and nothing bounds
 compute-scaling arguments, so one request can hold the machine for a long
 time (default `get_fit_quality` ~1,000-1,500s).
 
+## Phase 3 progress (2026-09-19): auth, isolation, limits built and verified
+
+Bearer-token auth (operator-created users, hashed tokens, immediate
+revocation), per-user scoped stores, per-user request limits, and resource
+bounds on tool calls. Fast suite 217 passed / 1 skipped (+32 tests). Each
+control was mutation-checked (breaking it makes the suite fail), and the
+whole path ran over real HTTP with the real model: 401s, a real `429`
+for a second concurrent query, cross-user `404` identical to a missing run,
+and live revocation. See `docs/DEPLOYMENT.md`.
+
+**Not verified / not done:** auth and limits on Postgres (the Postgres run
+predates auth); Docker still blocked. **Not solved:** limits bound arguments,
+not wall-clock time, so one allowed `get_fit_quality` (~1,000-1,500s) still
+holds a worker that long; request limits are per process; no throttling of
+failed token attempts; TLS must be terminated in front. Correction: the
+Phase 3 API commit message says "65 new/updated tests"; the real number is
+32 new (plus 12 reworked).
+
 ## What happened before that: full Set A/B grading run
 
 Ran the complete 86-question grading suite (51 Set A + 35 Set B) against
