@@ -274,6 +274,23 @@ the gate now removes. Provenance violations 0; validator blocks 5.
   other question takes 20–160s. Fit cost, not model latency, sets the
   runtime; matters for Phase 4 sizing and per-user rate limits.
 
+## Phase 2 progress (2026-09-19): API + store done, containers written but not run
+
+Done and tested: `ProvenanceStore` now has a Postgres backend and a
+`user_id` column (same method signatures); an HTTP API
+(`holoagent/api/`: `/health`, `/ready`, `/query`, `/runs/{id}`); Dockerfile
++ compose. Fast suite 185 passed / 1 skipped. The API was also exercised
+over real HTTP with real Ollama + HoloForge (a real `check_validity_region`
+question in 52s, fetched back via `/runs/{id}`).
+
+**Not verified:** any Docker build/run, the Postgres contract test, the
+fast suite inside the image. Docker Desktop won't start on this machine —
+see `docs/DEPLOYMENT.md`. Two things surfaced that belong to the auth phase:
+`query_run_store` (T10) returns every row in the store it's given, so with a
+shared store it stops meaning "this session's runs"; and nothing bounds
+compute-scaling arguments, so one request can hold the machine for a long
+time (default `get_fit_quality` ~1,000-1,500s).
+
 ## What happened before that: full Set A/B grading run
 
 Ran the complete 86-question grading suite (51 Set A + 35 Set B) against
