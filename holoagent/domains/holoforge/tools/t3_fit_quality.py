@@ -48,9 +48,17 @@ SCHEMA = {
         "ys": {"type": "array", "items": {"type": "number"}, "description": "Digitized reference y-values"},
         "medium_params": {
             "type": "object",
-            "description": "Overrides on HoloForge's MediumParams fields used as the fit's fixed/starting parameter set",
+            "description": (
+                "Overrides on HoloForge's MediumParams fields used as the fit's fixed/starting parameter set. "
+                "Use MediumParams' own field names only. Recording thickness is NOT set here: pass it as the "
+                "separate top-level argument thickness_um. Never put thickness_um (or thickness) inside this object."
+            ),
         },
-        "thickness_um": {"type": "number", "default": 30.0},
+        "thickness_um": {
+            "type": "number",
+            "default": 30.0,
+            "description": "Recording thickness in microns. Top-level argument, not a medium_params field.",
+        },
         "n_starts": {"type": "integer", "default": 10},
         "seed": {"type": "integer", "default": 0},
         "second_param": {
