@@ -49,6 +49,18 @@ def ungrounded_tool_input(tool_name: str, keys: list[str]) -> str:
     )
 
 
+def resource_limit_exceeded(tool_name: str, reasons: list[str]) -> str:
+    """The runtime refusing to EXECUTE a tool call that is too large for a shared
+    deployment (see orchestrator/limits.py). Names the limits so the model can
+    retry with smaller values instead of giving up."""
+    return (
+        f"Tool '{tool_name}' was NOT run: this call is too large for this deployment ("
+        + "; ".join(reasons)
+        + "). Retry with smaller values, or tell the user the requested size is not available here. "
+        "Do not report a result for the call that was not run."
+    )
+
+
 def outside_validated_region(distance_from_bounds: float, violations: dict) -> str:
     return (
         f"EXTRAPOLATION WARNING: parameters lie outside the validated region "

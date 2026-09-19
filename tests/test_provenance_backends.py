@@ -61,10 +61,14 @@ def test_a_database_created_before_user_id_existed_is_migrated_in_place(tmp_path
     conn.close()
 
     store = ProvenanceStore(path, user_id="bob")
-    assert store.get("old1")["user_id"] is None  # old row survives, unowned
+    assert store.get("old1") is None  # unowned legacy row: a scoped user must not see it
     store.record(tool="t", inputs={}, result=_result("new1"))
     assert store.get("new1")["user_id"] == "bob"
     store.close()
+
+    unscoped = ProvenanceStore(path)  # local/admin view still sees the old row, unowned
+    assert unscoped.get("old1")["user_id"] is None
+    unscoped.close()
 
 
 def test_query_returns_rows_in_insertion_order(tmp_path):

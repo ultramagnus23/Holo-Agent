@@ -13,6 +13,13 @@ contract, so it is unchanged):
     safe for several API processes writing concurrently. Needs the optional
     `psycopg` dependency (`pip install "holoagent[postgres]"`).
 
+A store created with user_id=... is SCOPED to that user: it stamps every write
+with it and every read (get, query, find_cached) only ever sees that user's
+rows -- so T10/T11, which read whatever store the orchestrator was given, are
+isolated for free. A store with user_id=None is UNSCOPED (local use, tests,
+the eval harness) and sees everything; a multi-user deployment must never
+construct one for a request (holoagent/api does not).
+
 A store instance holds ONE connection and is not thread-safe: create one
 per request/session (cheap), never share one across threads.
 """
@@ -20,12 +27,11 @@ per request/session (cheap), never share one across threads.
 from __future__ import annotations
 
 import json
-import sqlite3
 import uuid
 from dataclasses import asdict
-from datetime import datetime, timezone
 from pathlib import Path
 
+from holoagent.provenance._db import _Db
 from holoagent.tools.contract import ToolResult
 
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
@@ -37,10 +43,6 @@ _COLUMNS = (
 _INSERT = f"INSERT INTO runs ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 
-def _is_postgres_url(target: str) -> bool:
-    return target.startswith(("postgresql://", "postgres://"))
-
-
 def _schema_statements() -> list[str]:
     # Strip comments (whole-line AND inline) BEFORE splitting on ';' -- a ';' inside a
     # comment must not be read as a statement boundary. The schema has no '--' in a string literal.
@@ -48,42 +50,17 @@ def _schema_statements() -> list[str]:
     return [stmt.strip() for stmt in "\n".join(lines).split(";") if stmt.strip()]
 
 
-class ProvenanceStore:
+class ProvenanceStore(_Db):
     def __init__(self, db_path: str | Path, *, user_id: str | None = None):
         """`db_path`: a SQLite file path, or a postgresql:// URL.
 
-        `user_id` stamps every record this instance writes (multi-user
-        deployments). Read-side scoping by user is NOT enforced here yet —
-        that is the auth/isolation phase; until then, treat a shared store
-        as visible to every caller.
+        `user_id` scopes this instance to one user (see module docstring).
         """
-        target = str(db_path)
-        self._postgres = _is_postgres_url(target)
+        super().__init__(db_path)
         self._user_id = user_id
-
-        if self._postgres:
-            try:
-                import psycopg
-            except ImportError as exc:
-                raise RuntimeError(
-                    'A postgresql:// provenance store needs psycopg: pip install "holoagent[postgres]"'
-                ) from exc
-            self._conn = psycopg.connect(target)
-        else:
-            self._db_path = Path(target)
-            self._conn = sqlite3.connect(self._db_path)
-            self._conn.execute("PRAGMA foreign_keys = ON")
-
         self._init_schema()
 
     # -- plumbing ---------------------------------------------------------
-
-    def _execute(self, sql: str, params: tuple = ()):
-        if self._postgres:
-            sql = sql.replace("?", "%s")  # SQL text here never contains a literal '?'
-        cur = self._conn.cursor()
-        cur.execute(sql, params)
-        return cur
 
     def _init_schema(self) -> None:
         for stmt in _schema_statements():
@@ -98,24 +75,14 @@ class ProvenanceStore:
         self._execute("CREATE INDEX IF NOT EXISTS idx_runs_user ON runs (user_id)")
         self._conn.commit()
 
-    @staticmethod
-    def _now() -> str:
-        # Microseconds so ORDER BY timestamp is a usable insertion order on Postgres
-        # (unlike SQLite's implicit rowid order, Postgres guarantees none).
-        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
-
     def _insert(self, params: tuple) -> None:
-        try:
-            self._execute(_INSERT, params)
-            self._conn.commit()
-        except Exception:
-            self._conn.rollback()  # a failed statement must not poison the Postgres transaction
-            raise
+        self._write(_INSERT, params)
 
-    @staticmethod
-    def _rows_to_dicts(cur) -> list[dict]:
-        columns = [d[0] for d in cur.description]
-        return [dict(zip(columns, row)) for row in cur.fetchall()]
+    def _scope(self) -> tuple[str, tuple]:
+        """SQL fragment + params restricting a read to this store's user."""
+        if self._user_id is None:
+            return "", ()
+        return " AND user_id = ?", (self._user_id,)
 
     # -- writes -----------------------------------------------------------
 
@@ -229,25 +196,29 @@ class ProvenanceStore:
     # -- reads ------------------------------------------------------------
 
     def find_cached(self, input_hash: str) -> dict | None:
-        """R5 / TRD §5.2: identical input_hash short-circuits re-computation."""
+        """R5 / TRD §5.2: identical input_hash short-circuits re-computation.
+        Scoped: one user's cached result is never served to another."""
+        scope_sql, scope_params = self._scope()
         row = self._execute(
-            "SELECT outputs_json FROM runs WHERE input_hash = ? ORDER BY timestamp DESC LIMIT 1",
-            (input_hash,),
+            f"SELECT outputs_json FROM runs WHERE input_hash = ?{scope_sql} ORDER BY timestamp DESC LIMIT 1",
+            (input_hash, *scope_params),
         ).fetchone()
         return json.loads(row[0]) if row else None
 
     def get(self, run_id: str) -> dict | None:
-        rows = self._rows_to_dicts(self._execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)))
+        scope_sql, scope_params = self._scope()
+        rows = self._rows_to_dicts(
+            self._execute(f"SELECT * FROM runs WHERE run_id = ?{scope_sql}", (run_id, *scope_params))
+        )
         return rows[0] if rows else None
 
     def query(self, **filters: object) -> list[dict]:
         """e.g. store.query(tool='get_fit_quality') — simple equality filters only."""
-        if not filters:
-            where, params = "1=1", ()
-        else:
-            where = " AND ".join(f"{k} = ?" for k in filters)
-            params = tuple(filters.values())
-        return self._rows_to_dicts(self._execute(f"SELECT * FROM runs WHERE {where} ORDER BY timestamp", params))
-
-    def close(self) -> None:
-        self._conn.close()
+        where = " AND ".join(["1=1", *(f"{k} = ?" for k in filters)])
+        scope_sql, scope_params = self._scope()
+        return self._rows_to_dicts(
+            self._execute(
+                f"SELECT * FROM runs WHERE {where}{scope_sql} ORDER BY timestamp",
+                (*filters.values(), *scope_params),
+            )
+        )

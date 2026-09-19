@@ -28,11 +28,13 @@ from holoagent.orchestrator.backend import (
     Turn,
     UserTurn,
 )
+from holoagent.orchestrator.limits import ResourceLimits
 from holoagent.orchestrator.escalation import (
     evidence_validator_blocked,
     no_tool_exists,
     out_of_scope,
     outside_validated_region,
+    resource_limit_exceeded,
     tool_errored,
     ungrounded_tool_input,
 )
@@ -74,10 +76,12 @@ class Orchestrator:
         provenance_store: ProvenanceStore,
         model_backend: ModelBackend,
         max_steps: int = 12,
+        resource_limits: ResourceLimits | None = None,
     ):
         self._store = provenance_store
         self._model_backend = model_backend
         self._max_steps = max_steps
+        self._limits = resource_limits  # None = unbounded (local research use)
         self._tools: list[ToolSpec] = list_tools()
 
     @property
@@ -204,6 +208,19 @@ class Orchestrator:
                     if bad_keys:
                         escalated = True
                         error_text = ungrounded_tool_input(call.name, bad_keys)
+                        error_run_id = self._store.record_error(
+                            tool=call.name, inputs=call.arguments, error_text=error_text, parent_run_id=parent_run_id
+                        )
+                        parent_run_id = error_run_id
+                        error_run_ids.append(error_run_id)
+                        tool_results.append({"tool_call_id": call.id, "text": f"run_id={error_run_id} " + error_text})
+                        continue
+
+                if self._limits is not None:
+                    too_big = self._limits.violations(call.arguments, spec.json_schema)
+                    if too_big:
+                        escalated = True
+                        error_text = resource_limit_exceeded(call.name, too_big)
                         error_run_id = self._store.record_error(
                             tool=call.name, inputs=call.arguments, error_text=error_text, parent_run_id=parent_run_id
                         )
