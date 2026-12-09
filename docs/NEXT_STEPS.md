@@ -3,6 +3,13 @@
 This file is a living snapshot, not a permanent record — update or trim
 it as items get done rather than letting it accumulate stale entries.
 
+## New direction (2026-12-09)
+
+Own language models trained on 200 to 300 GB, kept as a portable folder on an external drive,
+plus computer vision. Pipeline and vision tools are built; plan and timeline in
+[LM_AND_VISION_PLAN.md](LM_AND_VISION_PLAN.md). Next on the laptop: a 1 GB trial run and the
+`transformers` / llama.cpp conversion check.
+
 ## What just happened: full Set A/B grading run
 
 Ran the complete 86-question grading suite (51 Set A + 35 Set B) against

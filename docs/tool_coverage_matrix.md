@@ -632,3 +632,17 @@ This domain is deliberately NOT auto-loaded by `holoagent.tools`'s
 backward-compatible default (see that module's docstring) — it's a
 second domain now, not the one-domain-era special case. Using it means
 an explicit `import holoagent.domains.waveoptics`.
+
+## Vision domain (2026-12-09): first 2D image tools
+
+A third domain plugin, `holoagent/domains/vision/`, measures 2D intensity images (what a camera
+behind a holographic display records). Load it with `import holoagent.domains.vision`.
+
+| Tool | Returns | Validated against (`tests/test_vision_metrics.py`) |
+|---|---|---|
+| `measure_image_quality` | PSNR, SSIM, NMSE, Pearson, speckle contrast of image and target; optional brightness normalisation | identical images; PSNR from a known Gaussian noise level; a brightness-scaled copy scoring as identical |
+| `analyze_intensity_image` | mean, Michelson contrast, speckle contrast, p99/p1 dynamic range, entropy, fringe period (px and µm) and orientation, energy share in a region | fully developed speckle (contrast 1); cosine fringes of 8 and 16 px in both orientations; a region holding half the energy |
+
+Inputs are inline 2D arrays or a file path (`.npy`, binary `.pgm`; PNG and TIFF when Pillow is
+installed), because full camera frames are too large to pass inline. Plan for the rest of the
+vision work: [LM_AND_VISION_PLAN.md](LM_AND_VISION_PLAN.md).

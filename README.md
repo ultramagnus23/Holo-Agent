@@ -10,6 +10,15 @@ spec, [docs/tool_coverage_matrix.md](docs/tool_coverage_matrix.md) for
 per-tool status, and [docs/set_c_matching_rule.md](docs/set_c_matching_rule.md)
 for the provenance-audit design.
 
+## Own models and computer vision (new, 2026-12-09)
+
+Holo-Agent now has its own model pipeline in `holoagent/lm/`: a tokenizer, resumable ingest of a
+corpus of any size into token shards, a Llama-architecture model sized for a 4 GB GPU, a trainer
+that checkpoints and resumes, and a **portable model folder** you can move to an external drive
+and load anywhere (`python -m holoagent.lm ...`). A new `vision` domain adds 2D image tools
+(`measure_image_quality`, `analyze_intensity_image`). The plan, what the RTX 3050 can train on
+200 to 300 GB, and the timeline are in [docs/LM_AND_VISION_PLAN.md](docs/LM_AND_VISION_PLAN.md).
+
 ## Status
 
 - **The Sep 30 2026 / Sep 10 chemistry-cutoff gate in PRD §8 has been
