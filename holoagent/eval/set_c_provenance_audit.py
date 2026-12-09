@@ -187,6 +187,14 @@ def _match_token(token_text: str, pool: list[GroundedValue]) -> _MatchResult:
 
 
 def audit_answer(answer_text: str, transcript: SessionTranscript) -> list[ProvenanceViolation]:
+    # Imported here, not at module top: holoagent.orchestrator imports this
+    # module, so a top-level import would be circular.
+    from holoagent.orchestrator.escalation import is_evidence_validator_block
+
+    if is_evidence_validator_block(answer_text):
+        # The runtime's own refusal quotes the numbers it rejected; quoting a
+        # rejected number is not asserting it. See docs/set_c_matching_rule.md.
+        return []
     pool = build_provenance_pool(transcript)
     violations: list[ProvenanceViolation] = []
 

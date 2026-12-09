@@ -288,7 +288,10 @@ pytest              # fast suite: contract/registry/store/escalation/Set C, no c
 pytest -m slow      # real HoloForge simulations + a real local model (~10 min)
 ```
 
-Requires a HoloForge Part 2 checkout on disk for anything beyond the fast
+Requires a HoloForge Part 2 checkout on disk, with HoloForge's own
+requirements installed into the same environment
+(`pip install -r <HoloForge>/part2/code/requirements.txt`; without PyYAML,
+11 fast tests fail at import), for anything beyond the fast
 suite — defaults to `C:\Users\chait\Downloads\HoloForge\HoloForge\part2\code`,
 override with the `HOLOFORGE_CODE_PATH` environment variable.
 

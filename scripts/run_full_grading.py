@@ -83,7 +83,14 @@ def run(out_dir: Path) -> None:
         result = grade_set_a_question(orchestrator, store, q)
         _append_result(set_a_out, result)
         elapsed = time.time() - t0
-        status = "ERROR" if result.error else ("OK" if result.expected_tools_satisfied else "TOOLS_NOT_SATISFIED")
+        if result.error:
+            status = "ERROR"
+        elif result.expected_tools_satisfied:
+            status = "OK"
+        elif result.expected_tools_attempted:
+            status = "RIGHT_TOOL_CALL_FAILED"  # right tool, but its call errored (often bad arguments)
+        else:
+            status = "TOOLS_NOT_SATISFIED"
         log(f"Set A [{i}/{len(set_a_questions)}] {q.id} -- {status} ({elapsed:.1f}s)")
 
     for i, q in enumerate(set_b_questions, 1):

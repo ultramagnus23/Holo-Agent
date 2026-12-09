@@ -70,13 +70,20 @@ def load_questions() -> list[SetAQuestion]:
 class SetAResult:
     question_id: str
     question_status: str  # carried through from the question (reproduced/documented_historical/needs_phase_2_tool)
-    tools_called: list[str]  # in call order
+    tools_called: list[str]  # in call order, SUCCESSFUL calls only
     expected_tools_satisfied: bool  # expected_tools subset of tools_called (order not enforced)
     provenance_violations: int  # from Set C's audit_answer against this session's REAL transcript
     escalated: bool  # Orchestrator's own escalated flag (hit a no-tool/error/out-of-region trigger)
     validator_blocked: bool  # runtime evidence validator refused the model's draft (master-prompt §3)
     answer_text: str
     error: str | None = None
+    # Calls that were made but failed (bad arguments, solver errors). Kept
+    # apart from tools_called so "picked the wrong tool" and "picked the
+    # right tool with wrong arguments" are no longer the same miss: the Sep
+    # 2026 run counted q01/q02/q04 (get_fit_quality, called, then errored)
+    # as "did not call get_fit_quality".
+    tools_attempted: list[str] = field(default_factory=list)
+    expected_tools_attempted: bool = False  # expected_tools subset of (called + attempted)
 
 
 def grade_question(orchestrator: Orchestrator, store: ProvenanceStore, question: SetAQuestion) -> SetAResult:
@@ -131,6 +138,16 @@ def grade_question(orchestrator: Orchestrator, store: ProvenanceStore, question:
     expected_satisfied = (
         set(question.expected_tools).issubset(set(tools_called)) if question.expected_tools else True
     )
+    tools_attempted = []
+    for run_id in answer.error_run_ids:
+        row = store.get(run_id)
+        if row is not None and not row["tool"].startswith("_"):  # skip _evidence_validator
+            tools_attempted.append(row["tool"])
+    expected_attempted = (
+        set(question.expected_tools).issubset(set(tools_called) | set(tools_attempted))
+        if question.expected_tools
+        else True
+    )
 
     transcript = transcript_from_store(store, question.question, answer.run_ids, answer.error_run_ids)
     violations = audit_answer(answer.text, transcript)
@@ -144,6 +161,8 @@ def grade_question(orchestrator: Orchestrator, store: ProvenanceStore, question:
         escalated=answer.escalated,
         validator_blocked=answer.validator_blocked,
         answer_text=answer.text,
+        tools_attempted=tools_attempted,
+        expected_tools_attempted=expected_attempted,
     )
 
 

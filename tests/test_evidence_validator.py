@@ -96,3 +96,33 @@ def test_real_tool_result_value_is_not_blocked(tmp_path):
 
     assert answer.validator_blocked is False
     store.close()
+
+
+def test_block_message_is_not_audited_as_new_violations(tmp_path):
+    # NEXT_STEPS item 1 (found live on q25): the block message quotes the
+    # rejected numbers for transparency; Set C used to count them again.
+    from holoagent.eval._transcript import SessionTranscript
+    from holoagent.eval.set_c_provenance_audit import audit_answer
+
+    store = ProvenanceStore(tmp_path / "runs.sqlite3")
+    script = [ModelStep(tool_calls=[], final_text="Threshold is 5%, so about 1 in 20 fail at 0.37.")]
+    answer = Orchestrator(store, ScriptedBackend(script)).answer("What's the threshold?")
+    assert answer.validator_blocked is True
+    assert "'5%'" in answer.text  # still tells the user which number was rejected
+    empty = SessionTranscript(query="What's the threshold?", calls=[])
+    assert audit_answer(answer.text, empty) == []
+    store.close()
+
+
+def test_block_phrasing_inside_a_longer_answer_is_still_audited():
+    # Only the exact runtime message is exempt: a model that copies the
+    # phrasing and adds a number of its own must still be caught.
+    from holoagent.eval._transcript import SessionTranscript
+    from holoagent.eval.set_c_provenance_audit import audit_answer
+    from holoagent.orchestrator.escalation import evidence_validator_blocked
+
+    block = evidence_validator_blocked(["5%"], "run-abc")
+    empty = SessionTranscript(query="q", calls=[])
+    assert audit_answer(block, empty) == []
+    smuggled = block + " Anyway, the efficiency is 73.2%."
+    assert [v.token for v in audit_answer(smuggled, empty)] == ["5%", "73.2%"]

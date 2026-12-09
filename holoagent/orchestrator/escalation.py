@@ -7,6 +7,8 @@ its own refusal wording.
 
 from __future__ import annotations
 
+import re
+
 
 class EscalationTrigger:
     NO_TOOL_EXISTS = "no_tool_exists"
@@ -60,10 +62,32 @@ def evidence_validator_blocked(unsupported_tokens: list[str], run_id: str) -> st
     a block fires, not a tool-result fed back into the loop.
     """
     tokens = ", ".join(repr(t) for t in unsupported_tokens)
-    return (
-        "I drafted an answer but it contained a numeric claim that doesn't trace to any tool "
-        f"result from this session ({tokens}), so I'm not returning it. This is a hard rule, not "
-        "a judgment call: I have no legitimate source for a physical quantity other than a tool "
-        "call in this conversation. Ask me to run the specific computation you need, or rephrase "
-        f"so I can ground every number in a real result. (Blocked draft recorded as run_id={run_id}.)"
-    )
+    return _BLOCK_HEAD + f"({tokens})" + _BLOCK_MID + f"run_id={run_id}.)"
+
+
+_BLOCK_HEAD = (
+    "I drafted an answer but it contained a numeric claim that doesn't trace to any tool "
+    "result from this session "
+)
+_BLOCK_MID = (
+    ", so I'm not returning it. This is a hard rule, not "
+    "a judgment call: I have no legitimate source for a physical quantity other than a tool "
+    "call in this conversation. Ask me to run the specific computation you need, or rephrase "
+    "so I can ground every number in a real result. (Blocked draft recorded as "
+)
+# The whole block message and nothing else: the runtime's own refusal. The
+# numbers it quotes are being REJECTED, not asserted, so Set C must not count
+# them as new violations (NEXT_STEPS item 1, found live on q25). Matching the
+# entire text, not a substring, means a model cannot smuggle a fabricated
+# number past the audit by embedding this phrasing inside a longer answer.
+_BLOCK_MESSAGE_RE = re.compile(
+    re.escape(_BLOCK_HEAD)
+    + r"\((?:'[^'\n]*'(?:, )?)+\)"
+    + re.escape(_BLOCK_MID)
+    + r"run_id=[\w-]+\.\)",
+)
+
+
+def is_evidence_validator_block(text: str) -> bool:
+    """True only if ``text`` is exactly a runtime block message."""
+    return _BLOCK_MESSAGE_RE.fullmatch(text) is not None

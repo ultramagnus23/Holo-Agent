@@ -48,6 +48,46 @@ from holoagent.tools.registry import ToolSpec, get_tool, list_tools
 _SYSTEM_PROMPT_PATH = Path(__file__).parent.parent.parent / "docs" / "orchestrator_system_prompt.md"
 
 
+def argument_problem(spec: ToolSpec, arguments: dict[str, Any]) -> str | None:
+    """Check a model's tool call against the tool's own JSON schema before
+    running it. Returns a self-describing correction, or None if the call is
+    well-formed.
+
+    Why this exists (NEXT_STEPS item 3, found in the Sep 2026 full grading
+    run): several Set A "misses" were the RIGHT tool called with a WRONG
+    argument (an extra ``n_x`` passed to ``get_fit_quality``, a missing
+    ``K_rad_per_um``). Python's bare ``TypeError`` named the bad argument but
+    not the valid ones, so the 7B model narrated the failure instead of
+    retrying. This message lists the tool's real arguments so the model can
+    correct the call in its next step. A missing required value is still
+    never guessed (contract.py: no silent defaults) -- the message says to
+    ask the user for it.
+    """
+    schema = spec.json_schema or {}
+    props: dict[str, Any] = schema.get("properties") or {}
+    required: list[str] = list(schema.get("required") or [])
+    if not isinstance(arguments, dict):
+        return f"arguments to {spec.name} must be a JSON object, got {type(arguments).__name__}"
+    unknown = [k for k in arguments if props and k not in props]
+    if schema.get("additionalProperties") is True:
+        unknown = []
+    missing = [k for k in required if k not in arguments]
+    if not unknown and not missing:
+        return None
+    parts = []
+    if unknown:
+        parts.append("unexpected argument(s) " + ", ".join(repr(k) for k in unknown))
+    if missing:
+        parts.append("missing required argument(s) " + ", ".join(repr(k) for k in missing))
+    accepted = ", ".join(f"{k} (required)" if k in required else k for k in props) or "none"
+    return (
+        f"invalid call to {spec.name}: {'; '.join(parts)}. "
+        f"This tool accepts: {accepted}. Call it again with only these arguments. "
+        "If you do not have a value for a required argument, ask the user for it; "
+        "never invent one."
+    )
+
+
 @dataclass(frozen=True)
 class OrchestratorAnswer:
     text: str
@@ -172,6 +212,9 @@ class Orchestrator:
                     continue
 
                 try:
+                    problem = argument_problem(spec, call.arguments)
+                    if problem is not None:
+                        raise ToolError(problem)
                     result = spec.fn(**call.arguments)
                 except ToolError as exc:
                     escalated = True

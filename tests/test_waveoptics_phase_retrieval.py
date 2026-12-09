@@ -6,8 +6,10 @@ demonstrated).
 Two synthetic ground-truth cases, both run through the actual registered
 tool:
 1. A smooth, low-frequency phase profile with a deterministic zero-phase
-   initial guess -- GS reliably converges to the true field here
-   (<0.1% normalized error), the expected/textbook behavior.
+   initial guess -- GS reliably converges to the true field OR its
+   conjugate twin (<0.1% normalized error up to that twin). With a
+   symmetric amplitude the twin satisfies both measured intensities
+   exactly, so recovery is only ever defined up to it.
 2. A more oscillatory phase profile -- GS converges the measured
    constraints to near-zero error (~1e-7) while still landing far
    (~8.6%) from the true field. This is included DELIBERATELY, not
@@ -38,6 +40,23 @@ def _normalized_field_error(g_est, g_true, amp_mask):
     return num / den
 
 
+def _twin(g):
+    # Conjugate inversion g(x) -> conj(g(-x)) about the grid centre (index n//2).
+    return np.conj(np.roll(g[::-1], 1))
+
+
+def _field_error_up_to_twin(g_est, g_true, amp_mask):
+    # When the object amplitude is symmetric, conj(g(-x)) has the same object
+    # intensity AND the same Fourier magnitude as g(x), so the two measured
+    # intensities cannot tell them apart. Which one GS lands on depends on
+    # floating-point details (it changed between numpy versions: found live,
+    # numpy 2.4 lands on the twin). Score the better of the two, and say so.
+    return min(
+        _normalized_field_error(g_est, g_true, amp_mask),
+        _normalized_field_error(_twin(g_est), g_true, amp_mask),
+    )
+
+
 def test_gerchberg_saxton_recovers_smooth_phase_from_synthetic_ground_truth():
     n_x, dx = 1024, 0.2
     x = (np.arange(n_x) - n_x // 2) * dx
@@ -55,8 +74,22 @@ def test_gerchberg_saxton_recovers_smooth_phase_from_synthetic_ground_truth():
     assert result.value["fourier_constraint_error"] < 1e-6
 
     g_est = np.array(result.value["real"]) + 1j * np.array(result.value["imag"])
-    err = _normalized_field_error(g_est, g_true, amp > 0.05)
-    assert err < 0.01, f"normalized field error vs ground truth: {err}"
+    err = _field_error_up_to_twin(g_est, g_true, amp > 0.05)
+    assert err < 0.01, f"normalized field error vs ground truth (up to twin): {err}"
+
+
+def test_symmetric_amplitude_twin_is_indistinguishable_from_the_true_field():
+    # Documents WHY the smooth-phase test scores up to the twin: the twin
+    # satisfies both measured intensities exactly, so no algorithm using only
+    # these two measurements can prefer the true field over it.
+    n_x, dx = 1024, 0.2
+    x = (np.arange(n_x) - n_x // 2) * dx
+    amp = np.exp(-(x**2) / (2 * 30.0**2))
+    g_true = amp * np.exp(1j * (0.05 * x + 0.0008 * x**2))
+    g_twin = _twin(g_true)
+    assert np.allclose(np.abs(g_twin), np.abs(g_true))
+    assert np.allclose(np.abs(np.fft.fft(g_twin)), np.abs(np.fft.fft(g_true)))
+    assert _normalized_field_error(g_twin, g_true, amp > 0.05) > 0.1
 
 
 def test_gerchberg_saxton_constraint_satisfaction_does_not_guarantee_unique_recovery():

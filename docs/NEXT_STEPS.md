@@ -1,4 +1,4 @@
-# Next steps (as of 2026-09-17)
+# Next steps (as of 2026-12-09)
 
 This file is a living snapshot, not a permanent record — update or trim
 it as items get done rather than letting it accumulate stale entries.
@@ -33,7 +33,42 @@ if re-running, disable sleep first).
   reliability is the real weak point of the system right now, not the
   orchestrator or tool code.**
 
+## Done on 2026-12-09
+
+- **Item 1 (Set C false positive on validator-blocked answers): fixed.**
+  `audit_answer` now skips text that is *exactly* the runtime block message
+  (`escalation.is_evidence_validator_block`, a full-text match, so a model
+  that copies the phrasing and adds its own number is still caught). The
+  block message still quotes the rejected numbers so the user knows what
+  to fix. Tests: `tests/test_evidence_validator.py`.
+- **Item 2 (stale `needs_phase_2_tool` labels): partly done.** All 30 such
+  questions now name only registered, implemented tools. q41 and q46 had
+  live evidence of being answered with real tools and are relabelled
+  `documented_historical`. The other 28 still need a per-question check
+  against each tool's rescoped caveats before relabelling (a tool existing
+  is not the same as it answering the question, e.g. q23 and q37).
+- **Item 3 (tool-selection misses): re-diagnosed and partly fixed.** Reading
+  the Sep run's answers shows at least 3 of the 15 misses (q01, q02, q04)
+  were the *right* tool with *wrong arguments*: the grader only counted
+  successful calls. Fixes: (a) `argument_problem` checks every call against
+  the tool's own schema before running it and returns an "invalid call"
+  message listing the real arguments, so the model can correct and retry;
+  (b) the system prompt now says that correcting an invalid call is allowed
+  and is not trigger 2, and to answer in the user's language (q41 came back
+  in Chinese); (c) Set A results now carry `tools_attempted` and
+  `expected_tools_attempted` beside the success-only fields. Not re-run
+  against the live model yet: that needs the laptop (Ollama + HoloForge).
+- **Phase-retrieval test made robust.** With a symmetric amplitude,
+  conj(g(-x)) matches both measured intensities exactly, so GS can land on
+  that twin. Under numpy 2.4 it does (field error 0.70 direct, 0.0008 up to
+  the twin). The smooth-phase test now scores up to the twin, and a new
+  test documents why.
+
 ## To do, in rough priority order
+
+0. **Re-run the full Set A/B grading** with the fixes above
+   (`scripts/run_full_grading.py`, disable sleep first) and report
+   `expected_tools_attempted` next to `expected_tools_satisfied`.
 
 1. **Fix the Set C provenance-audit false positive on validator-blocked
    answers.** Found live in this run
