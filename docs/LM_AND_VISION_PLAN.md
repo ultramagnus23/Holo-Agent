@@ -16,6 +16,9 @@ is built, what the hardware allows, and the order of the remaining work.
 | Portable model bundle (relative paths, file hashes, checked on load) | `holoagent/lm/bundle.py` | Built; tested by moving a bundle to another folder and loading it |
 | Compute planner | `holoagent/lm/plan.py` | Built |
 | Command line for all of the above | `python -m holoagent.lm` | Built |
+| Corpus builder (Dec 10): cleans text, reads PDFs through `pdftotext`, drops short or junk documents, removes exact duplicates with an on-disk index, up-weights chosen sources, resumes, writes `.jsonl` shards that `ingest` reads | `holoagent/lm/build_corpus.py`, `python -m holoagent.lm build-corpus` | Built, tested (including a real PDF) |
+| Simulated replay images with exact labels (Dec 10): fringe period, orientation, recorded visibility, defocus blur, speckle, exposure | `holoagent/domains/vision/replay.py` | Built; each parameter checked against a known answer |
+| Replay image model (Dec 10): small network trained on 20,000 simulated images, stored as a portable bundle with its validation errors; tool `estimate_replay_parameters` | `holoagent/domains/vision/learn.py`, `models/replay-v1` | Trained here on CPU in 7 minutes; see the results below |
 | Vision domain: `measure_image_quality` (PSNR, SSIM, NMSE, Pearson, speckle contrast) and `analyze_intensity_image` (contrast, speckle, entropy, fringe period and angle, energy in a region) | `holoagent/domains/vision/` | Built; each metric checked against a known answer |
 
 ## What the RTX 3050 can do with 250 GB
@@ -62,20 +65,37 @@ config follow the Hugging Face Llama format; the first step of the timeline chec
 
 | When | Step |
 |---|---|
-| Week of 2026-12-14 | Install on the laptop; run `plan`, then a 1 GB trial: tokenizer, ingest, `small` for a few hours. Read the real tokens per second off the log and re-run `plan` with it. Check that `transformers` loads the bundle and that llama.cpp converts it. |
-| Late Dec 2026 | Assemble the corpus on the external drive: papers and textbooks (text extracted), HoloForge and Holo-Agent code and docs, simulation outputs written as text. Ingest it (resumable). |
+| Week of 2026-12-14 | Install on the laptop; run `plan`, then a 1 GB trial: `build-corpus` on a first folder of papers and code, tokenizer, ingest, `small` for a few hours. Read the real tokens per second off the log and re-run `plan` with it. Check that `transformers` loads the bundle and that llama.cpp converts it. |
+| Late Dec 2026 | Assemble the corpus on the external drive with `build-corpus` (papers and textbooks, HoloForge and Holo-Agent code and docs, simulation outputs written as text; holography sources weighted up). Ingest it (resumable). |
 | Jan 2027 | Train `base` on a 10 to 20 GB curated slice (about 3 to 6 days). Evaluate validation loss and holography-specific prompts. Decide on cloud time for the full corpus. |
 | Feb 2027 | Fine-tune on Holo-Agent tool-call transcripts; serve through Ollama; run the Set A and Set B grading against it and against qwen2.5. |
-| Feb to Mar 2027 | Vision model: an image encoder trained on HoloForge-simulated replays (labels come from the twin, so no hand labelling), predicting the same quality values the vision tools measure; then camera captures. |
+| Done early, Dec 10 2026 | First vision model: trained on simulated replays, served as the `estimate_replay_parameters` tool. |
+| Feb to Mar 2027 | Replace the simple replay simulator with HoloForge-rendered replays (real hologram physics), retrain, then measure the gap on real camera captures and fine-tune on a few labelled captures. |
 | Mar 2027 onward | Keep training on more of the corpus; write up the result (own model versus 7B general model on the agent's grading sets). |
 
 ## Computer vision: the plan beyond the two tools
 
 1. **Measure** (built): image quality and image statistics as agent tools, so any value a
    camera image holds can be asked for and traced to a tool call.
-2. **Simulate to label** (next): use HoloForge and the waveoptics domain to render replays with
-   known parameters (exposure, modulation depth, defocus, noise), giving labelled image data
-   at no cost.
-3. **Learn** (after): train a small image model on those renders to predict the parameters
-   from an image, store it in the same bundle format, and register it as a tool whose answers
-   carry the model's validation error.
+2. **Simulate to label** (built Dec 10, simple version): `replay.py` renders camera images of
+   fringes with known period, orientation, visibility, defocus blur, speckle and exposure,
+   including photon and read noise. The next version renders replays through HoloForge.
+3. **Learn** (built Dec 10): `learn.py` trains a small network on those images, stores it as a
+   portable bundle, and `estimate_replay_parameters` serves it with its validation error.
+
+Results on 2,000 held-out simulated images (64 x 64 px), against the classical spectral-peak
+estimate that `analyze_intensity_image` uses:
+
+| Quantity | Model | Classical |
+|---|---|---|
+| Fringe period, median error | 5.6% | 6.1% |
+| Fringe period, 90th percentile error | 25% | 977% (it locks onto speckle or noise on hard images) |
+| Orientation, median error | 2.0° | 3.7° |
+| Recorded visibility, median error | 0.046 | not measured |
+| Defocus blur, median error | 0.09 px | not measured |
+| Speckle strength, median error | 0.066 | not measured |
+| Exposure (photons per pixel), median error | 17% | not measured |
+
+The model's main gain is robustness: it rarely fails badly where the classical estimate does.
+These are errors on simulated images; real captures will be worse until the model is
+fine-tuned on some.

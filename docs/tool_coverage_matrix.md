@@ -641,6 +641,7 @@ behind a holographic display records). Load it with `import holoagent.domains.vi
 | Tool | Returns | Validated against (`tests/test_vision_metrics.py`) |
 |---|---|---|
 | `measure_image_quality` | PSNR, SSIM, NMSE, Pearson, speckle contrast of image and target; optional brightness normalisation | identical images; PSNR from a known Gaussian noise level; a brightness-scaled copy scoring as identical |
+| `estimate_replay_parameters` | fringe period and orientation, recorded visibility, defocus blur, speckle strength, photons per pixel, from a learned model, each with its validation error; flags resampled or out-of-range inputs | `tests/test_vision_learn.py`: the simulator against known answers; bundle round trip and tamper check; the shipped model reading a clean replay |
 | `analyze_intensity_image` | mean, Michelson contrast, speckle contrast, p99/p1 dynamic range, entropy, fringe period (px and µm) and orientation, energy share in a region | fully developed speckle (contrast 1); cosine fringes of 8 and 16 px in both orientations; a region holding half the energy |
 
 Inputs are inline 2D arrays or a file path (`.npy`, binary `.pgm`; PNG and TIFF when Pillow is

@@ -15,8 +15,10 @@ for the provenance-audit design.
 Holo-Agent now has its own model pipeline in `holoagent/lm/`: a tokenizer, resumable ingest of a
 corpus of any size into token shards, a Llama-architecture model sized for a 4 GB GPU, a trainer
 that checkpoints and resumes, and a **portable model folder** you can move to an external drive
-and load anywhere (`python -m holoagent.lm ...`). A new `vision` domain adds 2D image tools
-(`measure_image_quality`, `analyze_intensity_image`). The plan, what the RTX 3050 can train on
+and load anywhere (`python -m holoagent.lm ...`). A corpus builder (`build-corpus`) prepares that
+data on the drive. A new `vision` domain adds 2D image tools (`measure_image_quality`,
+`analyze_intensity_image`) and a first learned one, `estimate_replay_parameters`, a small image
+model trained on simulated replays. The plan, what the RTX 3050 can train on
 200 to 300 GB, and the timeline are in [docs/LM_AND_VISION_PLAN.md](docs/LM_AND_VISION_PLAN.md).
 
 ## Status

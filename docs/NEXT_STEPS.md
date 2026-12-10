@@ -7,8 +7,9 @@ it as items get done rather than letting it accumulate stale entries.
 
 Own language models trained on 200 to 300 GB, kept as a portable folder on an external drive,
 plus computer vision. Pipeline and vision tools are built; plan and timeline in
-[LM_AND_VISION_PLAN.md](LM_AND_VISION_PLAN.md). Next on the laptop: a 1 GB trial run and the
-`transformers` / llama.cpp conversion check.
+[LM_AND_VISION_PLAN.md](LM_AND_VISION_PLAN.md). Dec 10: corpus builder and a first trained image
+model (`estimate_replay_parameters`) added. Next on the laptop: a 1 GB trial run (`build-corpus`,
+then tokenizer, ingest, train) and the `transformers` / llama.cpp conversion check.
 
 ## What just happened: full Set A/B grading run
 

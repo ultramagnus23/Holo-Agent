@@ -3,6 +3,8 @@
 Typical run with the corpus and the model on an external drive mounted at ``/mnt/holo``::
 
     python -m holoagent.lm plan --corpus-gb 250
+    python -m holoagent.lm build-corpus --source papers=/mnt/holo/raw/papers:3 \\
+        --source code=/mnt/holo/raw/code --source web=/mnt/holo/raw/web --out /mnt/holo/corpus
     python -m holoagent.lm tokenizer --source /mnt/holo/corpus --out /mnt/holo/tokenizer
     python -m holoagent.lm ingest --source /mnt/holo/corpus --tokenizer /mnt/holo/tokenizer --out /mnt/holo/shards
     python -m holoagent.lm train --shards /mnt/holo/shards --tokenizer /mnt/holo/tokenizer \\
@@ -34,6 +36,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--gpu", default="rtx3050-laptop-4gb", choices=sorted(planmod.GPUS))
     p.add_argument("--bytes-per-token", type=float, default=4.0)
     p.add_argument("--mfu", type=float, default=0.3, help="achieved share of peak throughput")
+
+    p = sub.add_parser("build-corpus", help="clean, deduplicate and weight sources into one corpus folder (resumable)")
+    p.add_argument("--source", action="append", required=True, help="name=path or name=path:weight; repeat")
+    p.add_argument("--out", required=True)
+    p.add_argument("--shard-mb", type=float, default=256.0)
+    p.add_argument("--min-chars", type=int, default=200)
+    p.add_argument("--text-field", default="text")
+    p.add_argument("--max-gb", type=float, default=None, help="stop after reading this much (for a trial)")
 
     p = sub.add_parser("tokenizer", help="train the BPE tokenizer on a sample of the corpus")
     p.add_argument("--source", required=True)
@@ -89,6 +99,22 @@ def main(argv: list[str] | None = None) -> int:
                 f"{r.preset:8} {r.n_params / 1e6:7.0f}M {r.days:10.1f} d "
                 f"{r.chinchilla_tokens / 1e9:8.1f} B tok, {r.chinchilla_days:5.1f} d {r.train_memory_gb:6.1f} GB {fit}"
             )
+        return 0
+
+    if a.cmd == "build-corpus":
+        from holoagent.lm.build_corpus import Filters, Source, build_corpus
+
+        rep = build_corpus(
+            [Source.parse(x) for x in a.source],
+            a.out,
+            Filters(min_chars=a.min_chars),
+            shard_mb=a.shard_mb,
+            text_field=a.text_field,
+            max_gb=a.max_gb,
+        )
+        print(json.dumps({"out": str(rep.out), "shards": rep.shards, "gb": round(rep.bytes / 1e9, 3), "pdftotext": rep.pdftotext, "per_source": rep.per_source}, indent=1))
+        if not rep.pdftotext:
+            print("pdftotext was not found, so PDFs were skipped; install poppler to include them", file=sys.stderr)
         return 0
 
     if a.cmd == "tokenizer":

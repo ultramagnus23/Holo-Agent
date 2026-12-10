@@ -32,8 +32,22 @@ JSONL_SUFFIXES = {".jsonl", ".ndjson"}
 
 
 def iter_documents(root: str | Path, text_field: str = "text") -> Iterator[tuple[str, str]]:
-    """Yield ``(document id, text)`` for every readable file under ``root``, in a stable order."""
+    """Yield ``(document id, text)`` for every readable file under ``root``, in a stable order.
+
+    A folder written by :func:`holoagent.lm.build_corpus.build_corpus` is read through its
+    manifest, so only its shards are read (not the manifest or the dedupe index).
+    """
     root = Path(root)
+    man = root / "manifest.json"
+    if man.is_file():
+        try:
+            meta = json.loads(man.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            meta = {}
+        if meta.get("format") == "holoagent-corpus/1":
+            for sh in meta.get("shards", []):
+                yield from iter_documents_file(root / sh["file"], root, text_field)
+            return
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()
         for name in sorted(filenames):

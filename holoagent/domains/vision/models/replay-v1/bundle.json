@@ -1,0 +1,89 @@
+{
+ "format": "holoagent-vision-bundle/1",
+ "kind": "replay-parameter-regressor",
+ "labels": [
+  "log_period",
+  "cos2t",
+  "sin2t",
+  "visibility",
+  "blur_px",
+  "speckle",
+  "log10_photons"
+ ],
+ "input_size": 64,
+ "width": 32,
+ "label_mean": [
+  2.2782809734344482,
+  0.004481772426515818,
+  -0.0012380980188027024,
+  0.4098969101905823,
+  1.00229811668396,
+  0.4990878403186798,
+  2.4944045543670654
+ ],
+ "label_std": [
+  0.5171916484832764,
+  0.707457423210144,
+  0.7067395448684692,
+  0.25641560554504395,
+  0.5794568657875061,
+  0.288217693567276,
+  0.6903444528579712
+ ],
+ "training_ranges": {
+  "period_px": [
+   4.0,
+   24.0
+  ],
+  "visibility_set": [
+   0.1,
+   1.0
+  ],
+  "blur_px": [
+   0.0,
+   2.0
+  ],
+  "speckle": [
+   0.0,
+   1.0
+  ],
+  "photons": [
+   20.0,
+   5000.0
+  ],
+  "read_noise": [
+   0.0,
+   3.0
+  ],
+  "waist_frac": [
+   0.5,
+   1.2
+  ]
+ },
+ "validation": {
+  "period_rel_median": 0.055836021900177,
+  "period_rel_p90": 0.2536010146141052,
+  "orientation_deg_median": 2.045928955078125,
+  "visibility_abs_median": 0.045558683574199677,
+  "blur_px_abs_median": 0.09442591667175293,
+  "speckle_abs_median": 0.06555469334125519,
+  "photons_rel_median": 0.16500523686408997
+ },
+ "classical_baseline": {
+  "period_rel_median": 0.061456903353773296,
+  "period_rel_p90": 9.766914782252858,
+  "orientation_deg_median": 3.6595062718125675
+ },
+ "training": {
+  "n_train": 20000,
+  "n_val": 2000,
+  "epochs": 15,
+  "seed": 0,
+  "seconds": 428.1,
+  "device": "cpu"
+ },
+ "files": {
+  "model.safetensors": "a2af24b814d38432e8bd57569739923ff5af114fd5be33de2e857e83d056e15b"
+ },
+ "note": "Trained on simulated replays only. Errors are on held-out simulated images; expect larger errors on real captures."
+}

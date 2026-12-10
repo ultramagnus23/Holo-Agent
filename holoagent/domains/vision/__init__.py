@@ -11,10 +11,13 @@ fringe of known period.
 Layout:
   metrics.py   image-quality and image-statistics physics, numpy only
   io.py        load a 2D image from an inline array or a .npy / .pgm file on disk
-  tools/       measure_image_quality, analyze_intensity_image
+  replay.py    simulated camera captures of a replay, with their parameters (labels)
+  learn.py     small image model trained on those simulations, stored as a portable bundle
+  tools/       measure_image_quality, analyze_intensity_image, estimate_replay_parameters
 """
 
 from holoagent.domains.vision.tools import (  # noqa: F401  (registration side effects)
     analyze_intensity_image,
+    estimate_replay_parameters,
     measure_image_quality,
 )
