@@ -18,7 +18,10 @@ that checkpoints and resumes, and a **portable model folder** you can move to an
 and load anywhere (`python -m holoagent.lm ...`). A corpus builder (`build-corpus`) prepares that
 data on the drive. A new `vision` domain adds 2D image tools (`measure_image_quality`,
 `analyze_intensity_image`) and a first learned one, `estimate_replay_parameters`, a small image
-model trained on simulated replays. The plan, what the RTX 3050 can train on
+model trained on simulated replays. Before a long run, `python -m holoagent.lm trial` tests
+every stage on about 1 GB and measures this machine's real speed. With `HOLOAGENT_SESSION_LOG`
+set, the agent logs its sessions, and `export-sessions` turns the answers that passed the
+evidence check into fine-tuning data. The plan, what the RTX 3050 can train on
 200 to 300 GB, and the timeline are in [docs/LM_AND_VISION_PLAN.md](docs/LM_AND_VISION_PLAN.md).
 
 ## Status

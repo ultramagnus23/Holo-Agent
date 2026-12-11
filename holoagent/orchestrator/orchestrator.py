@@ -17,7 +17,11 @@ backend translate to its own wire format.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import hashlib
+import json
+import os
+import time
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -103,11 +107,20 @@ class Orchestrator:
         provenance_store: ProvenanceStore,
         model_backend: ModelBackend,
         max_steps: int = 12,
+        session_log: str | Path | None = None,
     ):
+        """``session_log`` (or $HOLOAGENT_SESSION_LOG) appends one JSON line per answered query:
+        the query, every tool call and result, the final text and whether the evidence
+        validator passed it. Off unless set. ``holoagent.lm.finetune_data`` turns these
+        lines into fine-tuning examples for the own model.
+        """
         self._store = provenance_store
         self._model_backend = model_backend
         self._max_steps = max_steps
         self._tools: list[ToolSpec] = list_tools()
+        env = os.environ.get("HOLOAGENT_SESSION_LOG")
+        self._session_log = Path(session_log) if session_log else (Path(env) if env else None)
+        self._last: dict[str, Any] = {}
 
     @property
     def system_prompt(self) -> str:
@@ -149,6 +162,7 @@ class Orchestrator:
         """
         transcript = transcript_from_store(self._store, query, run_ids, error_run_ids)
         violations = audit_answer(draft_text, transcript)
+        self._last["draft"] = draft_text
 
         if not violations:
             return OrchestratorAnswer(
@@ -172,11 +186,51 @@ class Orchestrator:
         # session's store from inside a plain tool function call -- see
         # holoagent/provenance/context.py for why this is a scoped
         # contextvar and not a global default.
+        self._last = {}
         with use_store(self._store):
-            return self._answer(query)
+            try:
+                ans = self._answer(query)
+            except Exception as exc:
+                self._log_session(query, None, f"{type(exc).__name__}: {exc}")
+                raise
+        self._log_session(query, ans, None)
+        return ans
+
+    def _log_session(self, query: str, ans: OrchestratorAnswer | None, error: str | None) -> None:
+        if self._session_log is None:
+            return
+        turns: list[dict[str, Any]] = []
+        for t in self._last.get("history", []):
+            if isinstance(t, UserTurn):
+                turns.append({"role": "user", "text": t.text})
+            elif isinstance(t, AssistantToolCallTurn):
+                turns.append({"role": "assistant", "tool_calls": [asdict(c) for c in t.tool_calls]})
+            elif isinstance(t, ToolResultTurn):
+                turns.append({"role": "tool", "results": list(t.results)})
+        if ans is not None:
+            turns.append({"role": "assistant", "text": ans.text})
+        outcome = "error" if ans is None else ("blocked" if ans.validator_blocked else "answered")
+        rec = {
+            "format": "holoagent-session/1",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "query": query,
+            "system_prompt_sha256": hashlib.sha256(self.system_prompt.encode()).hexdigest(),
+            "tools": [spec.name for spec in self._tools],
+            "turns": turns,
+            "outcome": outcome,
+            "draft": self._last.get("draft"),
+            "escalated": bool(ans.escalated) if ans else True,
+            "run_ids": list(ans.run_ids) if ans else [],
+            "error_run_ids": list(ans.error_run_ids) if ans else [],
+            "error": error,
+        }
+        self._session_log.parent.mkdir(parents=True, exist_ok=True)
+        with open(self._session_log, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, default=str) + "\n")
 
     def _answer(self, query: str) -> OrchestratorAnswer:
         history: list[Turn] = [UserTurn(text=query)]
+        self._last["history"] = history
         tool_specs = self._tool_specs()
         parent_run_id: str | None = None
         run_ids: list[str] = []

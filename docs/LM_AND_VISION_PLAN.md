@@ -17,6 +17,8 @@ is built, what the hardware allows, and the order of the remaining work.
 | Compute planner | `holoagent/lm/plan.py` | Built |
 | Command line for all of the above | `python -m holoagent.lm` | Built |
 | Corpus builder (Dec 10): cleans text, reads PDFs through `pdftotext`, drops short or junk documents, removes exact duplicates with an on-disk index, up-weights chosen sources, resumes, writes `.jsonl` shards that `ingest` reads | `holoagent/lm/build_corpus.py`, `python -m holoagent.lm build-corpus` | Built, tested (including a real PDF) |
+| One-command laptop trial (Dec 11): runs every stage on about 1 GB, measures real tokens per second and bytes per token, checks resume, generation, bundle hashes, the `transformers` load (logits match) and GGUF conversion when those tools are present, then projects the full-run time per model size; writes `trial_report.json` | `holoagent/lm/trial.py`, `python -m holoagent.lm trial` | Built, tested (`--self-test` runs with no data) |
+| Fine-tuning data from the agent's own work (Dec 11): the orchestrator can log each session (off unless asked); `export-sessions` keeps only answers the evidence validator passed, removes duplicates, splits by question and writes chat-format and plain-text examples | `holoagent/lm/finetune_data.py`, `Orchestrator(session_log=...)`, `python -m holoagent.lm export-sessions` | Built, tested |
 | Simulated replay images with exact labels (Dec 10): fringe period, orientation, recorded visibility, defocus blur, speckle, exposure | `holoagent/domains/vision/replay.py` | Built; each parameter checked against a known answer |
 | Replay image model (Dec 10): small network trained on 20,000 simulated images, stored as a portable bundle with its validation errors; tool `estimate_replay_parameters` | `holoagent/domains/vision/learn.py`, `models/replay-v1` | Trained here on CPU in 7 minutes; see the results below |
 | Vision domain: `measure_image_quality` (PSNR, SSIM, NMSE, Pearson, speckle contrast) and `analyze_intensity_image` (contrast, speckle, entropy, fringe period and angle, energy in a region) | `holoagent/domains/vision/` | Built; each metric checked against a known answer |
@@ -65,10 +67,11 @@ config follow the Hugging Face Llama format; the first step of the timeline chec
 
 | When | Step |
 |---|---|
-| Week of 2026-12-14 | Install on the laptop; run `plan`, then a 1 GB trial: `build-corpus` on a first folder of papers and code, tokenizer, ingest, `small` for a few hours. Read the real tokens per second off the log and re-run `plan` with it. Check that `transformers` loads the bundle and that llama.cpp converts it. |
+| Week of 2026-12-14 | Install on the laptop and run one command: `python -m holoagent.lm trial --source papers=<folder> --work <drive>/trial --gpu rtx3050-laptop-4gb --llama-cpp <llama.cpp folder>`. It tests every stage on about 1 GB and prints the real full-run time per model size. Then train `small` for a few hours on the same slice. |
 | Late Dec 2026 | Assemble the corpus on the external drive with `build-corpus` (papers and textbooks, HoloForge and Holo-Agent code and docs, simulation outputs written as text; holography sources weighted up). Ingest it (resumable). |
 | Jan 2027 | Train `base` on a 10 to 20 GB curated slice (about 3 to 6 days). Evaluate validation loss and holography-specific prompts. Decide on cloud time for the full corpus. |
-| Feb 2027 | Fine-tune on Holo-Agent tool-call transcripts; serve through Ollama; run the Set A and Set B grading against it and against qwen2.5. |
+| From Dec 2026 | Run the agent with `HOLOAGENT_SESSION_LOG` set so every graded or real session is kept; export them with `export-sessions`. |
+| Feb 2027 | Fine-tune on Holo-Agent tool-call transcripts (the export above); serve through Ollama; run the Set A and Set B grading against it and against qwen2.5. |
 | Done early, Dec 10 2026 | First vision model: trained on simulated replays, served as the `estimate_replay_parameters` tool. |
 | Feb to Mar 2027 | Replace the simple replay simulator with HoloForge-rendered replays (real hologram physics), retrain, then measure the gap on real camera captures and fine-tune on a few labelled captures. |
 | Mar 2027 onward | Keep training on more of the corpus; write up the result (own model versus 7B general model on the agent's grading sets). |

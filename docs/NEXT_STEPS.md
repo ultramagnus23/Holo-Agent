@@ -8,8 +8,11 @@ it as items get done rather than letting it accumulate stale entries.
 Own language models trained on 200 to 300 GB, kept as a portable folder on an external drive,
 plus computer vision. Pipeline and vision tools are built; plan and timeline in
 [LM_AND_VISION_PLAN.md](LM_AND_VISION_PLAN.md). Dec 10: corpus builder and a first trained image
-model (`estimate_replay_parameters`) added. Next on the laptop: a 1 GB trial run (`build-corpus`,
-then tokenizer, ingest, train) and the `transformers` / llama.cpp conversion check.
+model (`estimate_replay_parameters`) added. Dec 11: one-command trial
+(`python -m holoagent.lm trial`) that tests every stage on about 1 GB and measures real speed;
+session logging plus `export-sessions` to turn the agent's own validated answers into
+fine-tuning data. Also fixed: `ingest` read a built corpus's `manifest.json` as a document.
+Next on the laptop: run the trial on real data with `--gpu rtx3050-laptop-4gb`.
 
 ## What just happened: full Set A/B grading run
 

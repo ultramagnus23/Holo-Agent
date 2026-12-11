@@ -31,11 +31,11 @@ TEXT_SUFFIXES = {".txt", ".md", ".rst", ".tex", ".py", ".json", ".csv", ".html",
 JSONL_SUFFIXES = {".jsonl", ".ndjson"}
 
 
-def iter_documents(root: str | Path, text_field: str = "text") -> Iterator[tuple[str, str]]:
-    """Yield ``(document id, text)`` for every readable file under ``root``, in a stable order.
+def corpus_files(root: str | Path) -> list[Path]:
+    """Text files under ``root`` in a stable order.
 
     A folder written by :func:`holoagent.lm.build_corpus.build_corpus` is read through its
-    manifest, so only its shards are read (not the manifest or the dedupe index).
+    manifest, so only its shards count (not the manifest or the dedupe index).
     """
     root = Path(root)
     man = root / "manifest.json"
@@ -45,15 +45,22 @@ def iter_documents(root: str | Path, text_field: str = "text") -> Iterator[tuple
         except (OSError, json.JSONDecodeError):
             meta = {}
         if meta.get("format") == "holoagent-corpus/1":
-            for sh in meta.get("shards", []):
-                yield from iter_documents_file(root / sh["file"], root, text_field)
-            return
+            return [root / sh["file"] for sh in meta.get("shards", [])]
+    out = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort()
         for name in sorted(filenames):
             p = Path(dirpath) / name
             if p.suffix.lower() in TEXT_SUFFIXES | JSONL_SUFFIXES:
-                yield from iter_documents_file(p, root, text_field)
+                out.append(p)
+    return out
+
+
+def iter_documents(root: str | Path, text_field: str = "text") -> Iterator[tuple[str, str]]:
+    """Yield ``(document id, text)`` for every readable file under ``root`` (see :func:`corpus_files`)."""
+    root = Path(root)
+    for p in corpus_files(root):
+        yield from iter_documents_file(p, root, text_field)
 
 
 def sample_text(root: str | Path, max_bytes: int = 20_000_000, every: int = 1) -> Iterator[str]:
@@ -169,29 +176,24 @@ def ingest(
                 f.write(json.dumps({"key": k}) + "\n")
         pending.clear()
 
-    for dirpath, dirnames, filenames in os.walk(source):
-        dirnames.sort()
-        for name in sorted(filenames):
-            p = Path(dirpath) / name
-            if p.suffix.lower() not in TEXT_SUFFIXES | JSONL_SUFFIXES:
-                continue
-            key = _file_key(p)
-            if key in done:
-                skipped += 1
-                continue
-            for doc_id, text in iter_documents_file(p, source, text_field):
-                split = "val" if _is_val(doc_id, val_fraction) else "train"
-                ids = tokenizer.encode(text, add_eos=True)
-                writers[split].add(ids)
-                tokens[split] += len(ids)
-                bytes_in += len(text.encode("utf-8", errors="replace"))
-                docs += 1
-            pending.append(key)
-            if any(w.finished for w in writers.values()) or len(pending) >= 1000:
-                commit()
-            if max_bytes is not None and bytes_in >= max_bytes:
-                commit()
-                return IngestReport(docs, tokens["train"], tokens["val"], bytes_in, skipped, _count(manifest))
+    for p in corpus_files(source):
+        key = _file_key(p)
+        if key in done:
+            skipped += 1
+            continue
+        for doc_id, text in iter_documents_file(p, source, text_field):
+            split = "val" if _is_val(doc_id, val_fraction) else "train"
+            ids = tokenizer.encode(text, add_eos=True)
+            writers[split].add(ids)
+            tokens[split] += len(ids)
+            bytes_in += len(text.encode("utf-8", errors="replace"))
+            docs += 1
+        pending.append(key)
+        if any(w.finished for w in writers.values()) or len(pending) >= 1000:
+            commit()
+        if max_bytes is not None and bytes_in >= max_bytes:
+            commit()
+            return IngestReport(docs, tokens["train"], tokens["val"], bytes_in, skipped, _count(manifest))
     commit()
     return IngestReport(docs, tokens["train"], tokens["val"], bytes_in, skipped, _count(manifest))
 

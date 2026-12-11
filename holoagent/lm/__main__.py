@@ -12,6 +12,10 @@ Typical run with the corpus and the model on an external drive mounted at ``/mnt
     python -m holoagent.lm generate --bundle /mnt/holo/models/holo-base --prompt "Diffraction efficiency"
     python -m holoagent.lm verify --bundle /mnt/holo/models/holo-base
 
+Before the long run, test every stage on about 1 GB and measure this machine's speed::
+
+    python -m holoagent.lm trial --source papers=/mnt/holo/raw/papers --work /mnt/holo/trial --gpu rtx3050-laptop-4gb
+
 Every command can be stopped and re-run: ingest skips finished files and train resumes from
 the last checkpoint.
 """
@@ -86,6 +90,28 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("verify", help="check every file of a bundle against its recorded hash")
     p.add_argument("--bundle", required=True)
+
+    p = sub.add_parser("export-sessions", help="turn logged agent sessions into fine-tuning data")
+    p.add_argument("--log", action="append", required=True, help="session log file or folder; repeat")
+    p.add_argument("--out", required=True)
+    p.add_argument("--val-fraction", type=float, default=0.1)
+    p.add_argument("--only-clean", action="store_true", help="drop sessions that escalated")
+
+    p = sub.add_parser("trial", help="run every stage on about 1 GB and measure real speed")
+    p.add_argument("--source", action="append", default=[], help="name=path or name=path:weight; repeat")
+    p.add_argument("--work", required=True, help="folder for the trial (cleared at the start)")
+    p.add_argument("--max-gb", type=float, default=1.0)
+    p.add_argument("--preset", default="nano", choices=sorted(PRESETS))
+    p.add_argument("--steps", type=int, default=60)
+    p.add_argument("--micro-batch", type=int, default=4)
+    p.add_argument("--seq-len", type=int, default=256)
+    p.add_argument("--vocab-size", type=int, default=8192)
+    p.add_argument("--device", default="auto")
+    p.add_argument("--gpu", default=None, choices=sorted(planmod.GPUS), help="for the utilisation figure")
+    p.add_argument("--corpus-gb", type=float, default=250.0, help="full-run size for the projection")
+    p.add_argument("--llama-cpp", default=None, help="llama.cpp folder, to test GGUF conversion")
+    p.add_argument("--no-transformers", action="store_true", help="skip the transformers load check")
+    p.add_argument("--self-test", action="store_true", help="add a small synthetic source (no data needed)")
 
     a = ap.parse_args(argv)
 
@@ -179,6 +205,34 @@ def main(argv: list[str] | None = None) -> int:
         problems = verify_bundle(a.bundle)
         print("bundle is intact" if not problems else "\n".join(problems))
         return 1 if problems else 0
+
+    if a.cmd == "export-sessions":
+        from holoagent.lm.finetune_data import export_sessions
+
+        rep = export_sessions(a.log, a.out, val_fraction=a.val_fraction, only_clean=a.only_clean)
+        print(json.dumps(rep.__dict__, indent=1))
+        return 0
+
+    if a.cmd == "trial":
+        from holoagent.lm.trial import run_trial
+
+        rep = run_trial(
+            a.source,
+            a.work,
+            max_gb=a.max_gb,
+            preset=a.preset,
+            steps=a.steps,
+            micro_batch=a.micro_batch,
+            seq_len=a.seq_len,
+            vocab_size=a.vocab_size,
+            device=a.device,
+            gpu=a.gpu,
+            corpus_gb=a.corpus_gb,
+            llama_cpp=a.llama_cpp,
+            check_transformers=not a.no_transformers,
+            self_test=a.self_test,
+        )
+        return 0 if rep.ok else 1
     return 2
 
 
