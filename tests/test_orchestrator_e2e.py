@@ -24,6 +24,14 @@ pytest.importorskip("torch")
 pytestmark = pytest.mark.slow
 
 
+# The literature-fit arrays are user-supplied in the query, so the input-
+# grounding gate (docs/NEXT_STEPS.md, "Bigger finding") lets get_fit_quality run.
+_QUERY = (
+    "Multi-step provenance smoke test (R6). Fit xs = 0.1, 0.2, 0.3, 0.5, 0.8 "
+    "and ys = 0.02, 0.05, 0.09, 0.15, 0.22."
+)
+
+
 def _build_script() -> list[ModelStep]:
     n_x, dx = 64, 51.2 / 64
     common = dict(n_x=n_x, dx=dx, target_pattern="square_wave", method_id="MIL", seed=0)
@@ -48,7 +56,7 @@ def _build_script() -> list[ModelStep]:
                 id="c3",
                 name="get_sensitivity",
                 arguments={
-                    "base_medium_params": {"sigma": 0.08},
+                    "medium_params": {"sigma": 0.08},
                     "parameter": "sigma",
                     "perturbation_pct": 0.1,
                     "n_iters": 30,
@@ -84,7 +92,7 @@ def test_orchestrator_chains_four_real_tool_calls_with_provenance(tmp_path):
     backend = ScriptedBackend(_build_script())
     orchestrator = Orchestrator(provenance_store=store, model_backend=backend, max_steps=10)
 
-    answer = orchestrator.answer("Multi-step provenance smoke test (R6).")
+    answer = orchestrator.answer(_QUERY)
 
     assert len(answer.run_ids) == 4, f"expected 4 chained tool calls, got {len(answer.run_ids)}"
     assert "provenance chain" in answer.text
@@ -110,7 +118,7 @@ def test_orchestrator_chains_four_real_tool_calls_with_provenance(tmp_path):
     # same answer with one number swapped for a fabricated value must be
     # caught. This is the check that enforces R1 -- prove it actually works
     # against a real (not synthetic) provenance chain, not just unit tests.
-    transcript = transcript_from_store(store, query="Multi-step provenance smoke test (R6).", run_ids=answer.run_ids)
+    transcript = transcript_from_store(store, query=_QUERY, run_ids=answer.run_ids)
     convergence_value = json.loads(rows[1]["outputs_json"])["value"]
     fit_value = json.loads(rows[3]["outputs_json"])["value"]
 

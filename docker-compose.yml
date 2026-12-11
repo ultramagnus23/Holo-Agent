@@ -1,0 +1,55 @@
+# Local stack: API + Postgres (+ optional Ollama). See docs/DEPLOYMENT.md.
+#
+#   docker compose up --build                       # API + Postgres, model server on the HOST
+#   docker compose --profile ollama up --build      # ...plus an Ollama container
+#
+# The API is published on 127.0.0.1 only: it has no authentication yet.
+# The credentials below are LOCAL-DEV defaults for a database that is not published
+# to the host; override with POSTGRES_PASSWORD, never reuse them anywhere shared.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: holoagent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-holoagent-dev-only}
+      POSTGRES_DB: holoagent
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U holoagent -d holoagent"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    volumes:
+      - ollama:/root/.ollama
+    # One-time model download after first start:
+    #   docker compose exec ollama ollama pull qwen2.5:7b-instruct
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.holoagent
+      additional_contexts:
+        holoforge: ${HOLOFORGE_SRC:-../HoloForge/HoloForge/part2/code}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HOLOAGENT_DB: postgresql://holoagent:${POSTGRES_PASSWORD:-holoagent-dev-only}@postgres:5432/holoagent
+      HOLOAGENT_TEST_POSTGRES_URL: postgresql://holoagent:${POSTGRES_PASSWORD:-holoagent-dev-only}@postgres:5432/holoagent_test
+      # Default: the ollama profile's container. To use an Ollama already running on
+      # the host instead (e.g. this laptop):  OLLAMA_HOST=http://host.docker.internal:11434
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b-instruct}
+    ports:
+      - "127.0.0.1:8000:8000"
+
+volumes:
+  pgdata:
+  ollama:

@@ -64,7 +64,15 @@ class OllamaBackend:
     principle (TRD §3.2).
     """
 
-    def __init__(self, model: str = DEFAULT_OLLAMA_MODEL, host: str = DEFAULT_OLLAMA_HOST, timeout: float = 300.0):
+    def __init__(
+        self,
+        model: str = DEFAULT_OLLAMA_MODEL,
+        host: str = DEFAULT_OLLAMA_HOST,
+        timeout: float = 300.0,
+        num_ctx: int = 8192,
+        temperature: float = 0.0,
+        seed: int = 0,
+    ):
         if not ollama_server_running(host):
             raise RuntimeError(
                 f"OllamaBackend requires a running Ollama server at {host} — "
@@ -73,6 +81,29 @@ class OllamaBackend:
         self._model = model
         self._host = host
         self._timeout = timeout
+        # Two real, live-found gaps this closes (docs/NEXT_STEPS.md):
+        # (1) num_ctx was never set, so every request silently used
+        #     Ollama's own runtime default (`ollama show` confirms this
+        #     model's Modelfile has no PARAMETER num_ctx override, and the
+        #     model itself supports up to 32768) -- with a ~1000-token
+        #     system prompt plus 12 full tool JSON schemas plus growing
+        #     message history, an unverified small default risked silent
+        #     truncation. 8192 is comfortably larger than that combined
+        #     payload while staying inside what this machine's 4GB-VRAM
+        #     GPU (docs/UPGRADE_AUDIT.md §1) can hold without falling back
+        #     to slow full-CPU inference.
+        # (2) temperature/seed were never set, so tool-selection sampling
+        #     was non-deterministic run-to-run -- confirmed live: a
+        #     same-question re-grading run flipped 7/21 tool-selection
+        #     outcomes in EITHER direction with no code change between
+        #     runs, making any single before/after comparison unreliable.
+        #     Greedy, seeded decoding also matches the tool contract's own
+        #     "Deterministic. Same inputs, same outputs" principle
+        #     (contract.py) -- applied here to the orchestrator's own
+        #     tool-selection behavior, not just the physics tools.
+        self._num_ctx = num_ctx
+        self._temperature = temperature
+        self._seed = seed
 
     def _to_ollama_messages(self, system_prompt: str, history: list[Turn]) -> list[dict]:
         messages: list[dict] = [{"role": "system", "content": system_prompt}]
@@ -117,6 +148,11 @@ class OllamaBackend:
                 "messages": self._to_ollama_messages(system_prompt, history),
                 "tools": self._to_ollama_tools(tool_specs),
                 "stream": False,
+                "options": {
+                    "num_ctx": self._num_ctx,
+                    "temperature": self._temperature,
+                    "seed": self._seed,
+                },
             }
         ).encode("utf-8")
 

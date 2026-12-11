@@ -7,11 +7,19 @@ dependencies = [
     "torch",
     "numpy",
     "scipy",
+    "pyyaml",  # HoloForge reads its medium configs with it
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "httpx"]
+api = ["fastapi", "uvicorn"]
+postgres = ["psycopg[binary]>=3.1"]
 anthropic = ["anthropic"]
+# training/prepare_sft.py needs only transformers+datasets (CPU, runs anywhere).
+# training/train_lora.py additionally needs peft+accelerate+bitsandbytes+a CUDA
+# GPU -- bitsandbytes has no reliable Windows wheel, so this extra is meant for
+# the Linux cloud GPU box the actual fine-tune runs on, not this dev machine.
+train = ["transformers>=4.46", "datasets>=2.20", "peft>=0.13", "accelerate>=1.0", "bitsandbytes>=0.44"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

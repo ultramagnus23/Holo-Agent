@@ -32,18 +32,30 @@ from holoagent.orchestrator.backend import (
     Turn,
     UserTurn,
 )
+from holoagent.orchestrator.limits import ResourceLimits
 from holoagent.orchestrator.escalation import (
     evidence_validator_blocked,
     no_tool_exists,
+    out_of_scope,
     outside_validated_region,
+    resource_limit_exceeded,
     tool_errored,
+    ungrounded_tool_input,
 )
 
-# out_of_scope (trigger 4) is a router-level decision (TRD §1 layer 1), not
-# something the tool-execution loop below discovers — it belongs in
-# holoagent.router once Tier A/B/C classification exists (TRD §8 Phase 2).
+# out_of_scope (trigger 4) is a router-level decision (TRD §1 layer 1):
+# holoagent.router.classify runs BEFORE the model backend is ever called,
+# so a Tier C query is routed out mechanically (PRD §6: "this is a
+# structural property, not a prompt instruction") rather than relying on
+# the model to notice and decline on its own. This closes a real,
+# live-reproduced gap: qwen2.5:7b-instruct correctly declined a Brewster-
+# angle question in prose and then computed and stated the angle anyway
+# in the same turn (tests/test_set_b_live_grading.py's documented
+# xfail) -- a router-level block never gives it the chance to do that,
+# because the model never sees a Tier C query at all.
+from holoagent.router.router import Tier, classify
 from holoagent.eval._transcript import transcript_from_store
-from holoagent.eval.set_c_provenance_audit import audit_answer
+from holoagent.eval.set_c_provenance_audit import DATA_INPUT_KEYS, audit_answer, ungrounded_data_inputs
 from holoagent.provenance.context import use_store
 from holoagent.provenance.store import ProvenanceStore
 from holoagent.tools.contract import ToolError
@@ -92,6 +104,24 @@ def argument_problem(spec: ToolSpec, arguments: dict[str, Any]) -> str | None:
     )
 
 
+def format_tool_result(run_id: str, result) -> str:
+    """The exact text the model sees for a successful tool call. One function so the
+    training-data generator (training/) renders results byte-for-byte the way the
+    orchestrator does, instead of a copy that could drift."""
+    text = (
+        f"run_id={run_id} value={result.value!r} units={result.units!r} "
+        f"in_validated_region={result.in_validated_region}"
+    )
+    if result.diagnostic:
+        text += f" diagnostic={result.diagnostic!r}"
+    if not result.in_validated_region:
+        violation_detail = (
+            result.value.get("violations", result.value) if isinstance(result.value, dict) else result.value
+        )
+        text += "\n" + outside_validated_region(result.distance_from_bounds, violation_detail)
+    return text
+
+
 @dataclass(frozen=True)
 class OrchestratorAnswer:
     text: str
@@ -99,6 +129,7 @@ class OrchestratorAnswer:
     error_run_ids: list[str] = field(default_factory=list)  # failed calls (ProvenanceStore.record_error), in call order
     escalated: bool = False  # True iff any tool call hit an escalation trigger
     validator_blocked: bool = False  # True iff the runtime evidence validator refused the model's draft (master-prompt §3)
+    router_blocked: bool = False  # True iff the router classified the query Tier C before any model call (TRD §1 layer 1)
 
 
 class Orchestrator:
@@ -108,6 +139,7 @@ class Orchestrator:
         model_backend: ModelBackend,
         max_steps: int = 12,
         session_log: str | Path | None = None,
+        resource_limits: ResourceLimits | None = None,
     ):
         """``session_log`` (or $HOLOAGENT_SESSION_LOG) appends one JSON line per answered query:
         the query, every tool call and result, the final text and whether the evidence
@@ -117,6 +149,7 @@ class Orchestrator:
         self._store = provenance_store
         self._model_backend = model_backend
         self._max_steps = max_steps
+        self._limits = resource_limits  # None = unbounded (local research use)
         self._tools: list[ToolSpec] = list_tools()
         env = os.environ.get("HOLOAGENT_SESSION_LOG")
         self._session_log = Path(session_log) if session_log else (Path(env) if env else None)
@@ -229,6 +262,19 @@ class Orchestrator:
             f.write(json.dumps(rec, default=str) + "\n")
 
     def _answer(self, query: str) -> OrchestratorAnswer:
+        if classify(query) is Tier.C:
+            # Mechanical, not a judgment call (PRD §6): the model backend is
+            # never invoked for a Tier C query, so it never gets the chance
+            # to decline in prose and then answer anyway in the same turn.
+            block_run_id = self._store.record_router_block(query=query, topic_hint="general optics / hardware / novel physics")
+            return OrchestratorAnswer(
+                text=out_of_scope(),
+                run_ids=[],
+                error_run_ids=[block_run_id],
+                escalated=True,
+                router_blocked=True,
+            )
+
         history: list[Turn] = [UserTurn(text=query)]
         self._last["history"] = history
         tool_specs = self._tool_specs()
@@ -264,6 +310,36 @@ class Orchestrator:
                         {"tool_call_id": call.id, "text": no_tool_exists(call.name, closest_tool=None)}
                     )
                     continue
+
+                if any(k in call.arguments for k in DATA_INPUT_KEYS):
+                    # Structural input-grounding gate (docs/NEXT_STEPS.md, "Bigger
+                    # finding"): Set C only checks OUTPUT numbers, so a tool run on
+                    # invented xs/ys used to pass every check. Refuse to execute it.
+                    live_transcript = transcript_from_store(self._store, query, run_ids, [])
+                    bad_keys = ungrounded_data_inputs(call.arguments, live_transcript)
+                    if bad_keys:
+                        escalated = True
+                        error_text = ungrounded_tool_input(call.name, bad_keys)
+                        error_run_id = self._store.record_error(
+                            tool=call.name, inputs=call.arguments, error_text=error_text, parent_run_id=parent_run_id
+                        )
+                        parent_run_id = error_run_id
+                        error_run_ids.append(error_run_id)
+                        tool_results.append({"tool_call_id": call.id, "text": f"run_id={error_run_id} " + error_text})
+                        continue
+
+                if self._limits is not None:
+                    too_big = self._limits.violations(call.arguments, spec.json_schema)
+                    if too_big:
+                        escalated = True
+                        error_text = resource_limit_exceeded(call.name, too_big)
+                        error_run_id = self._store.record_error(
+                            tool=call.name, inputs=call.arguments, error_text=error_text, parent_run_id=parent_run_id
+                        )
+                        parent_run_id = error_run_id
+                        error_run_ids.append(error_run_id)
+                        tool_results.append({"tool_call_id": call.id, "text": f"run_id={error_run_id} " + error_text})
+                        continue
 
                 try:
                     problem = argument_problem(spec, call.arguments)
@@ -311,21 +387,9 @@ class Orchestrator:
                 parent_run_id = run_id
                 run_ids.append(run_id)
 
-                text = (
-                    f"run_id={run_id} value={result.value!r} units={result.units!r} "
-                    f"in_validated_region={result.in_validated_region}"
-                )
-                if result.diagnostic:
-                    text += f" diagnostic={result.diagnostic!r}"
                 if not result.in_validated_region:
                     escalated = True
-                    violation_detail = (
-                        result.value.get("violations", result.value)
-                        if isinstance(result.value, dict)
-                        else result.value
-                    )
-                    text += "\n" + outside_validated_region(result.distance_from_bounds, violation_detail)
-                tool_results.append({"tool_call_id": call.id, "text": text})
+                tool_results.append({"tool_call_id": call.id, "text": format_tool_result(run_id, result)})
 
             history.append(ToolResultTurn(results=tool_results))
 

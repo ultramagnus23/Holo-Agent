@@ -12,16 +12,24 @@ own main(), which applies it ad hoc rather than as part of fit_curve's
 return value — replicated here so it's part of the typed result instead
 of left to the orchestrator to threshold itself.
 
-ToolResult.value includes resolved_base_medium_params -- every
+ToolResult.value includes resolved_medium_params -- every
 MediumParams field actually used as the fit's fixed starting point, not
-just base_medium_params' overrides (see t7_convergence_trace.py's
+just medium_params' overrides (see t7_convergence_trace.py's
 docstring and docs/set_c_matching_rule.md for why this matters). Note
 thickness_um is a separate argument to fit_curve, not read from
-MediumParams.thickness -- resolved_base_medium_params.thickness reflects
+MediumParams.thickness -- resolved_medium_params.thickness reflects
 the dataclass default/override, which may differ from the thickness_um
 actually used in the simulation; both are in the provenance pool, and an
-answer should cite thickness_um, not resolved_base_medium_params.thickness,
+answer should cite thickness_um, not resolved_medium_params.thickness,
 for what the fit actually used.
+
+Parameter named medium_params (not base_medium_params) to match every
+other tool in this registry (T1/T2/T4/T7/T8/T9) -- a prior inconsistency
+here (this tool and T6 alone used "base_medium_params") was found to be
+a real, live-reproduced cause of tool-call failures: a 7B orchestrator
+model calling this tool with the majority convention's field name got a
+TypeError instead of a result (see grading_results/set_a_results.jsonl
+q01/q33 and docs/NEXT_STEPS.md).
 """
 
 from __future__ import annotations
@@ -38,11 +46,19 @@ SCHEMA = {
         "K_rad_per_um": {"type": "number", "description": "Spatial frequency of the recorded grating, rad/um"},
         "xs": {"type": "array", "items": {"type": "number"}},
         "ys": {"type": "array", "items": {"type": "number"}, "description": "Digitized reference y-values"},
-        "base_medium_params": {
+        "medium_params": {
             "type": "object",
-            "description": "Overrides on HoloForge's MediumParams fields used as the fit's fixed/starting parameter set",
+            "description": (
+                "Overrides on HoloForge's MediumParams fields used as the fit's fixed/starting parameter set. "
+                "Use MediumParams' own field names only. Recording thickness is NOT set here: pass it as the "
+                "separate top-level argument thickness_um. Never put thickness_um (or thickness) inside this object."
+            ),
         },
-        "thickness_um": {"type": "number", "default": 30.0},
+        "thickness_um": {
+            "type": "number",
+            "default": 30.0,
+            "description": "Recording thickness in microns. Top-level argument, not a medium_params field.",
+        },
         "n_starts": {"type": "integer", "default": 10},
         "seed": {"type": "integer", "default": 0},
         "second_param": {
@@ -65,7 +81,7 @@ def get_fit_quality(
     K_rad_per_um: float,
     xs: list,
     ys: list,
-    base_medium_params: dict | None = None,
+    medium_params: dict | None = None,
     thickness_um: float = 30.0,
     n_starts: int = 10,
     seed: int = 0,
@@ -76,7 +92,7 @@ def get_fit_quality(
         K_rad_per_um=K_rad_per_um,
         xs=xs,
         ys=ys,
-        base_medium_params=base_medium_params,
+        medium_params=medium_params,
         thickness_um=thickness_um,
         n_starts=n_starts,
         seed=seed,
@@ -86,7 +102,7 @@ def get_fit_quality(
 
     adapter = get_default_adapter()
     base_params_obj = call_adapter(
-        "constructing MediumParams", adapter.MediumParams, **(base_medium_params or {})
+        "constructing MediumParams", adapter.MediumParams, **(medium_params or {})
     )
     result = call_adapter(
         f"fit_curve(curve_type={curve_type!r})",
@@ -123,7 +139,7 @@ def get_fit_quality(
             "second_param_fit": result["second_param_fit"],
             "nrmse_spread": {"min": result["nrmse_min"], "max": result["nrmse_max"], "std": result["nrmse_std"]},
             "n_points": result["n_points"],
-            "resolved_base_medium_params": base_params_obj.__dict__,
+            "resolved_medium_params": base_params_obj.__dict__,
         },
         units="nrmse: dimensionless (rmse / (y.max() - y.min()))",
         in_validated_region=validity["in_validated_region"],

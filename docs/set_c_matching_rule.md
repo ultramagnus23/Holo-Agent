@@ -56,7 +56,7 @@ value has to be recorded somewhere for an answer to legitimately cite it —
 otherwise a genuinely-computed number gets flagged as if it weren't. The
 fix lives in the tools, not the audit: T3, T6, and T7 each resolve
 `MediumParams(**overrides)` and include the full resolved dataclass as
-`resolved_medium_params` (T3: `resolved_base_medium_params`) inside
+`resolved_medium_params` inside
 `ToolResult.value`, so every field that actually drove the computation —
 overridden or defaulted — is in the pool. Set C never special-cases
 defaults; it just has a real record to check against now. Regression
@@ -158,6 +158,44 @@ calls. The error-text handling above now reuses the same generalized
 walker instead of its own duplicate extraction logic. Same guardrail as
 before: a genuinely different fabricated number next to a grounded quote
 is still caught (`tests/test_string_leaf_provenance.py`).
+
+## Tool INPUTS are checked too, at call time (added 2026-09-18)
+
+Everything above audits numbers in the *answer*. That leaves a gap found
+live in this project's own grading history: a tool run on **invented
+input data** returns a real result whose output numbers legitimately
+trace to a tool call, so the audit above has nothing to flag.
+`get_fit_quality` was repeatedly called with placeholder
+`xs=[0.1, 0.2, 0.3, 0.4, 0.5]` and an invented `ys`; the NRMSE it
+returned passed every check.
+
+`ungrounded_data_inputs` (same module) closes it, and
+`Orchestrator._answer` enforces it *before executing* the call, so the
+tool never runs on invented data rather than being caught after the fact.
+The rule, deliberately narrow:
+
+- Only arguments named in `DATA_INPUT_KEYS` (`xs`, `ys` today) are
+  checked — arrays that stand for observed or digitized data. Arguments
+  that are experimental-design choices the model legitimately makes
+  itself (`sweep_values`, `n_iters`, `seed`, ...) are exempt on purpose;
+  flagging those would be a false-positive factory.
+- An array is grounded if it equals, as a whole list, a numeric list in a
+  prior **successful** tool result this session (e.g.
+  `get_literature_curve`'s `xs`/`ys`), or if every number in it was typed
+  by the user in the query. Array-level, not element-level: a single
+  value like `0.1` appears in unrelated outputs by coincidence.
+- A prior call's own *inputs* never ground anything, including a failed
+  call's — otherwise a fabricated array, once attempted, would ground its
+  own retry.
+- No tolerance: a "near match" (one value nudged) is ungrounded. The
+  model is told to pass the returned arrays through exactly.
+
+A blocked call is recorded via `record_error` (so it is provenance, and
+never counts as a successful call in grading) and the model gets a
+digit-free message naming `get_literature_curve` (see
+`escalation.ungrounded_tool_input`). Known edge: a user who *wants* a
+synthetic test curve must type the numbers into the query; the model
+cannot generate its own. Tests: `tests/test_input_grounding.py`.
 
 ## What still needs a human, not a rule
 

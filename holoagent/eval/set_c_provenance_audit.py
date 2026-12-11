@@ -216,6 +216,74 @@ def audit_answer(answer_text: str, transcript: SessionTranscript) -> list[Proven
     return violations
 
 
+# Tool-INPUT grounding. audit_answer above only checks that output numbers
+# trace to tool calls; it cannot see a fabricated *input*, because a real
+# tool run on invented data returns a real-looking result. Found live
+# (docs/NEXT_STEPS.md, "Bigger finding"): get_fit_quality called with
+# placeholder xs=[0.1, 0.2, ...]. Only arguments that carry observed or
+# digitized DATA are checked; arguments that are experimental-design choices
+# the model legitimately makes itself (sweep_values, n_iters, seeds, ...)
+# are deliberately exempt -- flagging those would be a false-positive
+# factory, not a safety check.
+DATA_INPUT_KEYS = ("xs", "ys")
+
+
+def _numeric_lists(obj):
+    """Yields every list-of-numbers reachable inside obj (tool output)."""
+    if isinstance(obj, (list, tuple)):
+        if obj and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in obj):
+            yield [float(v) for v in obj]
+        else:
+            for v in obj:
+                yield from _numeric_lists(v)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _numeric_lists(v)
+
+
+def ungrounded_data_inputs(arguments: dict, transcript: SessionTranscript) -> list[str]:
+    """Returns the DATA_INPUT_KEYS present in `arguments` whose array is not
+    traceable to (a) a whole numeric list in a prior SUCCESSFUL tool result
+    this session (e.g. get_literature_curve's xs/ys), or (b) numbers the user
+    themselves typed in the query. Prior calls' own *inputs* are never a
+    valid source -- otherwise a fabricated array, once attempted, would
+    ground its own retry. Array-level, not element-level: single numbers
+    like 0.1 appear in plenty of unrelated outputs by coincidence.
+    """
+    prior_lists: list[list[float]] = []
+    for call in transcript.calls:
+        if "error" in call.outputs:
+            continue
+        prior_lists.extend(_numeric_lists(call.outputs.get("value")))
+
+    query_numbers = []
+    for token_text, _, _ in extract_numeric_tokens(transcript.query):
+        core = token_text[:-1] if token_text.endswith("%") else token_text
+        try:
+            query_numbers.append(float(core))
+        except ValueError:
+            continue
+
+    def _isclose_lists(a: list[float], b: list[float]) -> bool:
+        return len(a) == len(b) and all(math.isclose(x, y, rel_tol=1e-9, abs_tol=1e-12) for x, y in zip(a, b))
+
+    ungrounded = []
+    for key in DATA_INPUT_KEYS:
+        values = arguments.get(key)
+        if not isinstance(values, (list, tuple)) or not values:
+            continue
+        try:
+            arr = [float(v) for v in values]
+        except (TypeError, ValueError):
+            continue  # not a numeric array; the tool's own validation will reject it
+        if any(_isclose_lists(arr, p) for p in prior_lists):
+            continue
+        if all(any(math.isclose(v, q, rel_tol=1e-9, abs_tol=1e-12) for q in query_numbers) for v in arr):
+            continue
+        ungrounded.append(key)
+    return ungrounded
+
+
 def run_set_c(answers: list[str], transcripts: list[SessionTranscript]) -> list[ProvenanceViolation]:
     violations: list[ProvenanceViolation] = []
     for answer, transcript in zip(answers, transcripts):

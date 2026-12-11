@@ -20,10 +20,15 @@ derivative would be exactly the kind of confident-wrong number this whole
 system exists to prevent (PRD §1).
 
 ToolResult.value includes resolved_medium_params -- every MediumParams
-field actually used, not just base_medium_params' overrides -- so an
+field actually used, not just medium_params' overrides -- so an
 answer naming an unspecified field's HoloForge default has provenance to
 point to (see t7_convergence_trace.py's docstring and
 docs/set_c_matching_rule.md for why this matters).
+
+Parameter named medium_params (not base_medium_params) to match every
+other tool in this registry (T1/T2/T3/T4/T7/T8/T9) -- see
+t3_fit_quality.py's docstring for the live-reproduced tool-call failures
+this inconsistency caused.
 """
 
 from __future__ import annotations
@@ -38,7 +43,7 @@ from holoagent.tools.registry import register
 SCHEMA = {
     "type": "object",
     "properties": {
-        "base_medium_params": {
+        "medium_params": {
             "type": "object",
             "description": "Overrides on HoloForge's MediumParams fields; omitted fields use HoloForge's own defaults",
         },
@@ -62,7 +67,7 @@ SCHEMA = {
             "default": "psnr",
         },
     },
-    "required": ["base_medium_params", "parameter", "n_x", "dx", "target_pattern", "method_id", "seed"],
+    "required": ["medium_params", "parameter", "n_x", "dx", "target_pattern", "method_id", "seed"],
 }
 
 
@@ -77,7 +82,7 @@ SCHEMA = {
     source_module="finite_difference (HoloForge S2-style; not autograd)",
 )
 def get_sensitivity(
-    base_medium_params: dict,
+    medium_params: dict,
     parameter: str,
     n_x: int,
     dx: float,
@@ -92,7 +97,7 @@ def get_sensitivity(
     output_quantity: str = "psnr",
 ) -> ToolResult:
     inputs = dict(
-        base_medium_params=base_medium_params,
+        medium_params=medium_params,
         parameter=parameter,
         perturbation_pct=perturbation_pct,
         n_x=n_x,
@@ -110,7 +115,7 @@ def get_sensitivity(
 
     adapter = get_default_adapter()
     resolved_params = call_adapter(
-        "constructing MediumParams", adapter.MediumParams, **(base_medium_params or {})
+        "constructing MediumParams", adapter.MediumParams, **(medium_params or {})
     ).__dict__
     if parameter not in resolved_params:
         raise MissingParameterError(parameter)

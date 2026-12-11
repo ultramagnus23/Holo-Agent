@@ -18,12 +18,37 @@ it is the source of truth for R2 (PRD §5).
 | T10 | `query_run_store` | 2 | ✓ | ✓ | ✓ | ✓ | ✓ | n/a (structured records, not a physical quantity) |
 | T11 | `compare_runs` | 2 | ✓ | ✓ | ✓ | ✓ | ✓ | n/a (structured diff, not a physical quantity) |
 | T12 | `retrieve_literature` | 2 | ✓ (plain keyword search, not embedding/RAG — see below) | ✓ | ✓ | ✓ | ✓ | n/a (returns cited text, not a physical quantity) |
+| T13 | `get_literature_curve` | post-Milestone-2 | ✓ (3 real digitized curves — see below) | ✓ | ✓ | ✓ | ✓ | n/a (returns cited (x,y) data, not a physical quantity itself) |
 
-**All 12 tools are now implemented.** Every one carries at least one
-honest scope caveat (see the per-tool notes throughout this document) —
-none of them do exactly what the original TRD sketch described, because
-that sketch was written before anyone checked what HoloForge actually
-computes. That gap-finding, not the wiring itself, was most of the work.
+**All 12 TRD-original tools are implemented, plus T13 added afterward.**
+Every one carries at least one honest scope caveat (see the per-tool
+notes throughout this document) — none of them do exactly what the
+original TRD sketch described, because that sketch was written before
+anyone checked what HoloForge actually computes. That gap-finding, not
+the wiring itself, was most of the work.
+
+**T13 (`get_literature_curve`) — not in the original TRD registry, added
+to close a real gap found live.** `docs/NEXT_STEPS.md`'s "Bigger finding"
+(2026-09-17/18): T3 (`get_fit_quality`) requires real digitized `xs`/`ys`
+for a literature curve, but no tool existed to look them up, so the
+orchestrator model was found — via direct provenance-database inspection,
+not inferred — repeatedly inventing placeholder arrays
+(`[0.1, 0.2, 0.3, 0.4, 0.5]`, verbatim, more than once) to call T3
+anyway. The resulting NRMSE was a real number from a real `fit_curve`
+call, so Set C's provenance audit had nothing to flag — only the *input*
+was fabricated, not the output. T13 gives the model somewhere real to go
+instead: `holoagent/domains/holoforge/literature_curves.py` is a small,
+explicit registry (not a directory scan, matching T12's own "auditable
+list over implicit discovery" discipline) of the 3 real digitized curves
+already on disk at `data/literature/*.csv` (Bruder 2017 experimental and
+simulated series, Hsieh 2022 simulated series — see that directory's own
+`README.md` for citation DOIs and digitization-precision caveats:
+roughly ±10% on x, ±3-5% on y, visual reads rather than
+WebPlotDigitizer-calibrated). `docs/orchestrator_system_prompt.md`
+now instructs the model to call T13 before T3 whenever a question
+references a named literature curve. **Not yet re-verified live** — see
+`docs/NEXT_STEPS.md` for the required before/after re-measurement before
+this is treated as a confirmed fix rather than a plausible one.
 
 **computed** — HoloForge actually computes this quantity and the adapter
 call into it works.
@@ -111,9 +136,12 @@ fabricated value is caught).
 The tool-layer defaults gap this surfaced (HoloForge's own unlogged
 `MediumParams` defaults weren't provenance-recorded, so an answer naming
 one would false-positive) is now fixed: T3/T6/T7 all include the fully
-resolved `MediumParams` in `ToolResult.value`
-(`resolved_medium_params`/`resolved_base_medium_params`), not just the
-caller's literal overrides. See `docs/set_c_matching_rule.md`.
+resolved `MediumParams` in `ToolResult.value` as `resolved_medium_params`,
+not just the caller's literal overrides. See `docs/set_c_matching_rule.md`.
+(T3/T6 originally took this override argument as `base_medium_params`
+while every other tool used `medium_params` — a real, live-reproduced
+cause of orchestrator tool-call failures, fixed by renaming T3/T6 to
+match the majority convention; see `docs/NEXT_STEPS.md`.)
 
 ## Set A grading — status: implemented and run live (was previously a stubbed `NotImplementedError`)
 
